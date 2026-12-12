@@ -82,14 +82,14 @@ public sealed class TasteProfile : Entity
 
     public void AddCluster(string source, float[] centroid, string label)
     {
-        var cluster = new TasteCluster(source, centroid, label, 0.05);
+        var cluster = new TasteCluster(source, centroid, label, 1d / (_clusters.Count + 1));
         if (_clusters.Count == 5)
         {
             if (_clusters.Count(c => !c.Locked) < 2) throw new InvalidOperationException("No unlocked pair can be merged.");
             MergeClosestUnlocked();
         }
         _clusters.Add(cluster);
-        NormalizeWeights(false);
+        NormalizeWeights(true);
         Version++;
     }
 
@@ -98,7 +98,7 @@ public sealed class TasteProfile : Entity
         var cluster = Find(id);
         if (_clusters.Count == 1) throw new InvalidOperationException("A taste profile requires at least one cluster.");
         _clusters.Remove(cluster);
-        NormalizeWeights(false);
+        NormalizeWeights(_clusters.Any(c => !c.Locked));
         Version++;
     }
 

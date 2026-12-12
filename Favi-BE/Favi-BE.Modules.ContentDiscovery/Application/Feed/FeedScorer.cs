@@ -14,6 +14,7 @@ public sealed class TasteFeedOptions
     public double UcbCoefficient { get; set; } = 0.1;
     public double Lambda { get; set; } = 0.7;
     public int ExplorationSlots { get; set; } = 2;
+    public int MinSlotsPerCluster { get; set; } = 1;
     public double RecentHours { get; set; } = 48;
     public int LowImpressions { get; set; } = 50;
 }
@@ -27,15 +28,24 @@ public sealed class FeedScorer
 {
     public IReadOnlyList<ScoredCandidate> Score(IEnumerable<FeedCandidate> candidates,
         IReadOnlyList<TasteCluster> clusters, long totalImpressions, DateTime now, TasteFeedOptions options)
-        => candidates.Select(p =>
+    {
+        var assigned = candidates.Select(p => (Candidate: p, Nearest: clusters
+            .Select(c => (Cluster: c, Cos: Cosine(p.Embedding, c.Centroid)))
+            .OrderByDescending(c => c.Cos).FirstOrDefault())).ToList();
+        var maxima = assigned.Where(p => p.Nearest.Cluster is not null)
+            .GroupBy(p => p.Nearest.Cluster!.Id).ToDictionary(g => g.Key, g => g.Max(p => p.Nearest.Cos));
+        return assigned.Select(item =>
         {
-            var nearest = clusters.Select(c => (Cluster: c, Score: Cosine(p.Embedding, c.Centroid) * c.Weight))
-                .OrderByDescending(c => c.Score).FirstOrDefault();
+            var p = item.Candidate;
+            var nearest = item.Nearest;
+            var taste = nearest.Cluster is not null && maxima[nearest.Cluster.Id] > 0
+                ? Math.Clamp(nearest.Cos / maxima[nearest.Cluster.Id], 0, 1) : 0;
             var recency = Math.Exp(-Math.Max(0, (now - p.CreatedAt).TotalHours) / options.RecentHours);
             var ucb = Math.Sqrt(Math.Log(Math.Max(1, totalImpressions)) / (Math.Max(0, p.Impressions) + 1.0));
-            return new ScoredCandidate(p, options.TasteWeight * nearest.Score + options.RecencyWeight * recency
+            return new ScoredCandidate(p, options.TasteWeight * taste + options.RecencyWeight * recency
                 + options.SocialWeight * (p.Social ? 1 : 0) + options.UcbCoefficient * ucb, nearest.Cluster);
         }).OrderByDescending(p => p.Score).ThenBy(p => p.Candidate.Id).ToList();
+    }
 
     public static double Cosine(float[] a, float[] b)
     {

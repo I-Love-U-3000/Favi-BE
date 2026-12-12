@@ -39,7 +39,7 @@ public sealed class TasteFeedPipeline(ITasteProfileRepository profiles, TasteCan
             Social = socialIds.Contains(p.Id), Exploration = exploreIds.Contains(p.Id), Impressions = counts.Counts[p.Id] }).ToList();
         var timer = Stopwatch.StartNew();
         var scored = new FeedScorer().Score(ready, profile.Clusters.ToList(), counts.Total, DateTime.UtcNow, options);
-        var ranked = new MmrReranker().Rank(scored, options.Lambda, size, options.ExplorationSlots);
+        var ranked = new MmrReranker().Rank(scored, options.Lambda, size, options.ExplorationSlots, options.MinSlotsPerCluster);
         timer.Stop();
         logger.LogInformation("taste_feed_scoring_ms {ElapsedMs}", timer.Elapsed.TotalMilliseconds);
         var skip = ((long)page - 1) * size;

@@ -47,10 +47,10 @@ NaN/Infinity, source sai, label null/quá dài và ProfileId rỗng.
   underflow dùng trung bình đều; khi tổng weight cần chuẩn hóa bằng zero, phân
   bổ đều phần weight khả dụng. Phần khả dụng clamp [0,1] để tránh âm do làm tròn.
 - AddCluster(source,centroid,label) là thao tác chủ động của user: thêm weight
-  thô 0.05 rồi chuẩn hóa tất cả weight. Khi đầy, chỉ gộp cặp không khóa; không
+  thô 1/(n+1), với n là số cụm trước khi thêm/gộp, rồi chuẩn hóa phần không khóa. Khi đầy, chỉ gộp cặp không khóa; không
   có cặp thì ném InvalidOperationException và giữ nguyên aggregate.
 - Remove, Rename, SetLocked là thao tác user, được áp dụng cả cho cụm khóa.
-  Remove chuẩn hóa lại tất cả weight; Rename/SetLocked cùng giá trị là no-op.
+  Remove chuẩn hóa phần không khóa, giữ weight cụm khóa; nếu mọi cụm còn lại đều khóa thì chuẩn hóa tất cả. Rename/SetLocked cùng giá trị là no-op.
   Caller phải xác thực user sở hữu profile; domain không nhận JWT hoặc messageId.
 - Mỗi thao tác thay đổi thành công tăng Version đúng một lần, onboarding bắt
   đầu 1. No-op hoặc validation lỗi không thay aggregate. UpdatedAt chỉ thay ở
@@ -180,7 +180,7 @@ Không thay schema, không thêm migration, không thay key/model/category hay f
 - From-keyword: trim text rồi gọi `/embed/text`, kiểm finite/nonzero/512 chiều,
   chuẩn hóa L2. Source=keyword, label = chính từ khoá (trim, tối đa 40 ký tự, thêm số 2, 3 nếu trùng). Không lưu text gốc vào label hoặc log.
 - Hai route tạo: profile chưa có dùng `CreateWithCluster`, Version=1, weight=1.
-  Profile có rồi dùng AddCluster và chuẩn hóa weight (weight thô mới 0.05).
+  Profile có rồi dùng AddCluster và chuẩn hóa weight (weight thô mới 1/(n+1), giữ weight cụm khóa).
   Adapter kiểm tra đủ 5 cụm **trước** gọi vector/mutation, trả 409 TASTE_PROFILE_FULL;
   không gọi nhánh merge của AddCluster. Quy tắc merge tự động Like giữ theo K2.
 - Mutation đi qua IdempotencyMiddleware và TransactionBehavior hiện có. Save và
@@ -289,7 +289,7 @@ TasteFeed:Enabled=false trả feed cũ y nguyên. Khi true:
    impressions khoảng 50.
 2. Filter bài chính user, đã like, ẩn/kiểm duyệt và trùng.
 3. Score = w_t*taste + w_r*recency + w_s*social + c*sqrt(ln(N)/(n_i+1)).
-   taste=max_i(cosine(embedding,centroid_i)*weight_i). Redis lưu n_i (impressions
+   Gán cụm theo cosine thô lớn nhất; taste=clamp(cos/maxCosCùngCụm,0,1), bằng 0 khi maxCos<=0. Redis lưu n_i (impressions
    bài) và N (tổng impressions). TasteFeed:* mặc định w_t=0.6, w_r=0.2,
    w_s=0.2, c=0.1. FeedScorer dùng max(1,N) trước ln để xử lý N=0.
 4. Re-rank MMR lambda=0.7 trên embedding; trang 20 bài có 2 slot exploration.
@@ -354,7 +354,7 @@ Luồng khi bật:
    vẫn giữ tín hiệu social/recency/UCB. FeedScorer dùng công thức K2;
    recency=exp(-max(0,ageHours)/RecentHours), social=1 khi thuộc social source.
    UCB dùng ln(max(1,N))/(max(0,n_i)+1), nên N=0 hoặc n_i=0 luôn hữu hạn.
-   taste=max(cosine(post,cluster)*cluster.Weight). Không dùng category.
+   Gán cụm bằng cosine thô lớn nhất (hòa giữ thứ tự cụm); chuẩn hóa taste theo max cosine trong pool cùng cụm. Không dùng category.
 5. MmrReranker chọn greedy lambda*score-(1-lambda)*max cosine với bài đã chọn.
    Cache max similarity giúp chi phí O(C²*d), với C số ứng viên và d=512.
    Mỗi trang dành 2 slot exploration khi đủ ứng viên; nếu thiếu, trả số có sẵn.
@@ -371,7 +371,7 @@ Luồng khi bật:
 
 Cấu hình `TasteFeed:*` trong appsettings: TasteCandidates=200, SocialCandidates=100,
 ExplorationCandidates=50, TasteWeight=0.6, RecencyWeight=0.2, SocialWeight=0.2,
-UcbCoefficient=0.1, Lambda=0.7, ExplorationSlots=2, RecentHours=48,
+UcbCoefficient=0.1, Lambda=0.7, ExplorationSlots=2, MinSlotsPerCluster=1, RecentHours=48,
 LowImpressions=50. Request size mặc định hiện tại là 10; dùng `size=20` để lấy
 trang 20 bài. Trang cuối hoặc pool nhỏ có thể ít hơn size. Redis/vector lỗi được
 trả qua error pipeline hiện có; không giả lập vector hoặc trả feed taste sai.
@@ -476,3 +476,49 @@ rồi compose cp assembly/restart hai API; không tạo Docker build context.
 - `TasteClusterView` và response của onboarding submit/edit không còn centroid
   (`TasteProfileView.From` cho response ghi, ảnh đại diện chỉ có ở GET).
 - `TasteOnboarding` HttpClient nay có BaseAddress VectorIndex:BaseUrl để gọi k-NN.
+
+## Chia chỗ đa sở thích C18
+
+FeedScorer gán mỗi ứng viên về centroid có cosine thô cao nhất, không nhân weight.
+Điểm taste là cosine chia max cosine của các ứng viên gán cùng cụm trong lượt retrieval,
+clamp [0,1]; nếu max không dương thì taste=0. Thiếu vector có cosine=0.
+Score recency/social/UCB giữ nguyên. ReasonBuilder dùng chính cụm đã gán này.
+
+Mỗi trang chạy MMR tự nhiên với quota exploration trước để xác định các bài social
+được chọn. Các bài vừa social vừa exploration tính exploration, theo thứ tự reason.
+Ngân sách taste = số chỗ trang - exploration có sẵn - social tự nhiên. Chia theo
+weight bằng largest remainder: bảo đảm MinSlotsPerCluster (mặc định 1), rồi cấp
+chỗ theo phần thiếu so với quota lý tưởng lớn nhất; hòa giữ thứ tự cụm theo weight.
+Cụm không có ứng viên taste không nhận quota; cụm hết ứng viên nhường phần dư cho
+các cụm còn ứng viên theo weight. Khi số chỗ không đủ minimum, ưu tiên weight cao.
+Trang cuối dùng số ứng viên còn lại làm ngân sách. Weight đều bằng 0 thì chia đều.
+
+MMR cuối giữ công thức lambda*score-(1-lambda)*maxCosine, chỉ cho bài taste thuộc
+cụm còn quota tham gia. Social đã được chọn tự nhiên và exploration không tiêu quota
+cụm. Giữ chỗ cho hai nhóm này để đủ số đã phân bổ; nếu thiếu pool thì lấp chỗ bằng
+ứng viên còn lại. Redundancy được giữ qua các trang; lượt MMR tự nhiên dùng bản sao
+cache để không ảnh hưởng lượt cuối. Hai lượt vẫn có chi phí O(C²*d).
+
+AddCluster chủ động dùng weight thô 1/(n+1) trước NormalizeWeights(true), vì vậy
+với n=2 không khóa, weight sau chuẩn hóa của cụm mới là 1/4. Đây không phải weight
+cuối 1/(n+1). Add/Remove giữ weight cụm khóa; Remove chỉ còn cụm khóa dùng fallback
+NormalizeWeights(false) để tổng bằng 1. Không đổi ApplyLike, API hay schema.
+
+Test C18 bao phủ quota 8/5/5 trên 18 chỗ taste, cụm trống/cạn, cụm text cosine thấp,
+reason theo cosine thô, social không chiếm quota, hai exploration và bảo toàn weight khóa.
+
+Kiểm chứng C18 ngày 13/12/2026:
+- `dotnet test Favi-BE/Favi-BE.sln --no-restore --verbosity quiet`: 69 unit + 67
+  architecture = 136 pass, không skip/fail; không thay assertion của test cũ.
+- Rebuild đúng hai bước compose: up -d --build hai API, rồi up -d với
+  `.docker-local/flag-compose.yml`; cả hai replica có TasteFeed__Enabled=true.
+- `powershell -NoProfile -File Favi-BE/Favi-BE.UnitTests/SmokeTasteMultiInterest.ps1`:
+  user mới chọn 3 động vật, 2 hoa, 2 landscape qua onboarding thật; weight 3/7,2/7,2/7.
+  GET `/api/posts/feed?page=1&pageSize=20`: Động vật=8, Du lịch & thiên nhiên=5,
+  Du lịch & thiên nhiên 2=5, explore=2. Sau POST từ khóa neon city night:
+  Động vật=7, Du lịch & thiên nhiên=5, Du lịch & thiên nhiên 2=5,
+  neon city night=1, explore=2. Stack giữ chạy.
+- Giới hạn theo quyết định gán cosine thô: minimum chỉ áp dụng cụm có ứng viên
+  đã được gán. Smoke bổ sung biển/hoa/bầu trời cho thấy có thể không có reason
+  text sau thêm neon city night; quota không thể tạo ứng viên cho cụm không thắng
+  cosine thô. Không đổi quy tắc gán cụm để né giới hạn này. Chưa kiểm tải lớn.

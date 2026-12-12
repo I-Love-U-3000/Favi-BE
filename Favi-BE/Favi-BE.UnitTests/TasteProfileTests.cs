@@ -4,6 +4,37 @@ namespace Favi_BE.UnitTests;
 
 public class TasteProfileTests
 {
+    [Fact]
+    public void ManualAddUsesOneOverClusterCountPlusOneBeforeNormalization()
+    {
+        var profile = Create(0, 0, 0, 1, 1, 1);
+        profile.AddCluster("keyword", Axis(2), "neon city night");
+        Assert.Equal(0.25, profile.Clusters.Last().Weight, 10);
+        AssertValid(profile);
+    }
+
+    [Fact]
+    public void ManualAddAndRemovePreserveLockedWeight()
+    {
+        var profile = Create(0, 0, 0, 1, 1, 2);
+        var locked = profile.Clusters.First();
+        profile.SetLocked(locked.Id, true);
+        var before = Snapshot(locked);
+        profile.AddCluster("keyword", Axis(3), "neon city night");
+        Assert.Equal(before, Snapshot(locked));
+        profile.Remove(profile.Clusters.First(c => c.Id != locked.Id).Id);
+        Assert.Equal(before, Snapshot(locked));
+        AssertValid(profile);
+    }
+
+    [Fact]
+    public void RemoveWithOnlyLockedSurvivorsNormalizesAllWeights()
+    {
+        var profile = Create(0, 0, 0, 1, 1, 2);
+        foreach (var cluster in profile.Clusters.Take(2)) profile.SetLocked(cluster.Id, true);
+        profile.Remove(profile.Clusters.Last().Id);
+        AssertValid(profile);
+    }
     private static float[] Axis(int axis)
     {
         var vector = new float[512];
