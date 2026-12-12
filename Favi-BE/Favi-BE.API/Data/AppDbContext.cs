@@ -541,6 +541,7 @@ namespace Favi_BE.Data
                     var versionProp = entry.Properties.FirstOrDefault(p => p.Metadata.Name == "Version");
                     // This aggregate owns its version increment; do not increment twice.
                     if (entry.Entity is not Favi_BE.Modules.Auth.Domain.ProfileInterests &&
+                        entry.Entity is not Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile &&
                         versionProp != null && versionProp.CurrentValue is int currentVersion)
                     {
                         versionProp.CurrentValue = currentVersion + 1;

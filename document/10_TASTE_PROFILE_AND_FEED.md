@@ -1,10 +1,10 @@
 # 10 — TasteProfile và feed theo K2
 
-## Phạm vi C11 và ranh giới module
+## Phạm vi C11–C12 và ranh giới module
 
-C11 triển khai aggregate, repository, EF mapping và migration; các route/DTO bên
-dưới là hợp đồng cho task sau, chưa có controller/handler, consumer Like, grid
-cache hoặc ranker mới. Feed cũ và DTO runtime hiện tại giữ nguyên.
+C11 triển khai aggregate, repository, EF mapping và migration. C12 triển khai
+grid, submit và status onboarding qua MediatR, adapter ContentDiscovery tại host,
+DI trong AddContentDiscoveryModule. Các API sửa gu và consumer Like dành cho task sau.
 ContentDiscovery sở hữu TasteProfile, taste_profiles và taste_clusters. Domain
 không phụ thuộc EF/HTTP hoặc module khác. Host adapter dùng AppDbContext duy nhất,
 đăng ký ITasteProfileRepository trong AddContentDiscoveryModule.
@@ -56,9 +56,8 @@ NaN/Infinity, source sai, label null/quá dài và ProfileId rỗng.
   đầu 1. No-op hoặc validation lỗi không thay aggregate. UpdatedAt chỉ thay ở
   cụm thực sự thay đổi; tự động không đổi nhãn/source.
 
-K-means toàn cục K=8 chạy một lần trên embedding seed rồi cache. Grid 24 ảnh lấy
-3 ảnh gần mỗi centroid. Đây là trách nhiệm application/vector adapter task sau;
-không thực hiện training hay network call trong aggregate.
+K-means và grid thuộc application/vector adapter C12; aggregate không thực hiện
+training hay network call. Chi tiết thuật toán và cache ở mục C12 bên dưới.
 
 ## Persistence, CQRS và concurrency
 
@@ -98,7 +97,7 @@ Migrate. Rebuild/up -d riêng favi-api-1 và favi-api-2, giữ volumes và stack
 Rollback code qua git revert commit C11; hai bảng additive có thể giữ lại. Down
 migration xóa dữ liệu gu, chỉ chạy khi đã sao lưu và có yêu cầu riêng.
 
-## Hợp đồng HTTP dự kiến (chưa expose trong C11)
+## Hợp đồng HTTP (onboarding đã expose trong C12; API sửa gu dành cho task sau)
 
 Tất cả route yêu cầu JWT; ProfileId lấy từ user đăng nhập, không nhận từ body.
 Các request thay đổi yêu cầu Idempotency-Key và đi qua IdempotencyMiddleware
@@ -117,8 +116,8 @@ type TasteProfileDto = {
   profileId: string; clusters: TasteClusterDto[]; version: number;
 };
 type OnboardingGridDto = {
-  groups: { centroidId: number; posts: { postId: string; imageUrl: string }[] }[];
-}; // 8 groups, 3 posts/group; centroidId từ 0 đến 7
+  postId: string; mediaUrl: string; groupIndex: number;
+}[]; // 24 bài riêng biệt, 3 bài/groupIndex từ 0 đến 7
 type OnboardingRequest = { postIds: string[] }; // 6–10 UUID riêng biệt từ grid
 type PatchClusterRequest = { label?: string; locked?: boolean }; // ít nhất một field
 type ImagesClusterRequest = { postIds: string[] }; // không rỗng, UUID riêng biệt
@@ -129,7 +128,8 @@ type KeywordClusterRequest = { text: string }; // không rỗng sau trim
 |---|---|---|
 | GET /api/taste/profile | Không | 200 TasteProfileDto; chưa onboarding: clusters=[], version=0 |
 | GET /api/taste/onboarding-grid | Không | 200 OnboardingGridDto, grid 24 ảnh cache |
-| POST /api/taste/onboarding | OnboardingRequest | 201 TasteProfileDto; đã có profile: 409 |
+| POST /api/taste/onboarding | OnboardingRequest | 200 TasteProfileDto; thay hồ sơ cũ khi gửi lại |
+| GET /api/taste/onboarding-status | Không | 200 {completed: boolean} |
 | DELETE /api/taste/clusters/{id} | Không | 200 TasteProfileDto sau xóa; cụm cuối: 409 |
 | PATCH /api/taste/clusters/{id} | PatchClusterRequest | 200 TasteProfileDto |
 | POST /api/taste/clusters/from-images | ImagesClusterRequest | 200 TasteProfileDto, source=image |
@@ -137,13 +137,72 @@ type KeywordClusterRequest = { text: string }; // không rỗng sau trim
 
 Tạo cụm từ ảnh lấy embedding batch, centroid trung bình chuẩn hóa; keyword dùng
 CLIP text embedding. Giữ URL seed tương đối /seed-assets/ do gateway phục vụ.
-ProfileDto luôn phản ánh aggregate đã lưu. Chưa thiết kế reset onboarding thay
-thế cụm cũ, tránh tự xóa cụm khóa. Sai input: 400; thiếu JWT: 401; cluster không
+ProfileDto luôn phản ánh aggregate đã lưu. Submit onboarding là yêu cầu chủ động
+của user, thay toàn bộ cụm cũ (kể cả cụm khóa), không phải cập nhật tự động.
+Sai input: 400; thiếu JWT: 401; cluster không
 thuộc profile hiện tại: 404; version conflict/hết chỗ không gộp được: 409.
 Lỗi idempotency theo document/03. Giới hạn request từ ảnh/độ dài text và khả năng
 khởi tạo profile bằng API từ ảnh/keyword cần chốt ở task triển khai endpoint.
 
-## Hợp đồng feed K2 (task sau)
+## Onboarding C12: thuật toán, cache và luồng dữ liệu
+
+1. Adapter gọi GET /vectors/sample?limit=3000 của C10, một request cho toàn bộ
+   sample. Sắp xếp theo postId, loại ID trùng, chuẩn hóa L2 các vector 512 chiều;
+   từ chối vector zero/NaN/Infinity/sai chiều. Không sử dụng category làm feature.
+2. Spherical k-means K=8: k-means++ với Random(12), xác suất chọn center kế tiếp
+   tỷ lệ khoảng cách Euclidean bình phương tới center gần nhất. Trên vector L2,
+   khoảng cách này tương đương 2*(1-cosine). Tối đa 30 vòng assign/mean/normalize,
+   dừng sớm khi assignment không đổi; hòa lấy groupIndex nhỏ nhất. Nhóm rỗng hoặc
+   mean zero giữ center cũ; sample thiếu 8 hướng khác nhau bị từ chối.
+3. Lọc bài trong sample qua AppDbContext AsNoTracking: Public, tác giả Public
+   và không bị ban đang hiệu lực; bài không NSFW, archive hay soft-delete; ảnh
+   có local_path trong real-posts-catalog.json với eval_eligible=true và
+   is_nsfw=false. Không suy diễn eligibility từ category. Mỗi center chọn 3 bài
+   gần nhất còn khả dụng, hòa theo postId; loại trùng toàn grid theo groupIndex.
+   Thiếu 24 bài hợp lệ trả lỗi, không trả grid thiếu hoặc dùng ảnh giả.
+4. Redis key taste:onboarding:centroids lưu JSON {Centroids, Images}; Images
+   chứa postId, mediaUrl, groupIndex và vector tương ứng. TTL tuyệt đối 24 giờ,
+   đọc không gia hạn. Lưu grid cùng center và embedding bảo đảm submit dùng đúng
+   snapshot. Key :lock dùng SET NX, token UUID và lease 120 giây; replica khác
+   đọc lại cache mỗi 250 ms tối đa 50 giây, sau đó trả 503. Lua compare/delete
+   chỉ giải phóng lock của chính request. Vector HTTP timeout 90 giây.
+5. GET grid kiểm tra lại eligibility hiện tại; bài bị ẩn sau khi cache không
+   được trả ra. Grid có bài không còn hợp lệ trả 503 và Lua compare/delete hủy
+   đúng snapshot cũ; request kế tiếp tạo cache mới, không chờ hết TTL 24 giờ.
+   URL /seed-assets/ giữ tương đối và được phục vụ qua gateway :5000.
+6. POST yêu cầu JWT và Idempotency-Key qua middleware hiện có. Body phải có
+   6–10 UUID riêng biệt, không rỗng, thuộc grid hiện tại và còn eligible. Dùng
+   embedding đã cache, không gọi vector service N lần. Domain gán tới center
+   cosine gần nhất, tính mean/weight và gộp xuống tối đa 5 cụm như C11.
+7. Chưa có hồ sơ: Add với Version=1. Đã có: ReplaceFromOnboarding kiểm tra đầy
+   đủ trước khi thay cụm, tăng Version một lần, EF xóa orphan và thêm cụm mới
+   trong cùng transaction. User chủ động reset được xóa cụm locked. Replay cùng
+   idempotency key giữ response/Version; key mới tạo thao tác thay thế mới.
+   Concurrent update/insert trả 409, không retry mù. Status completed=true khi
+   repository ReadAsync trả hồ sơ, false nếu chưa có.
+
+AppDbContext.ApplyAuditAndVersion bỏ qua tăng Version tự động với TasteProfile,
+giống aggregate ProfileInterests, vì domain đã sở hữu việc tăng Version. Nếu
+không bỏ qua, một lần submit lại sẽ tăng từ 1 lên 3 thay vì 2. Test persistence
+C12 xác nhận Version=2 và orphan cũ đã xóa, kể cả lần SaveChanges của pipeline.
+
+Kiểm tra C12:
+
+- `dotnet test Favi-BE/Favi-BE.UnitTests --filter FullyQualifiedName~TasteOnboardingTests`:
+  k-means dữ liệu tổng hợp, deterministic/L2/validation, reset cụm locked chủ động,
+  controller qua MediatR, persistence Version và orphan removal.
+- `dotnet test Favi-BE/Favi-BE.ArchitectureTests`: kiểm ranh giới module.
+- `powershell -File Favi-BE/Favi-BE.UnitTests/SmokeTasteOnboarding.ps1`: tài khoản
+  test tự tạo, JWT, grid 24 bài eligible/8 nhóm, GET 24 ảnh qua gateway trả 200,
+  submit 6 ảnh, kiểm 1–5 cụm/L2/weight, missing key, duplicate/off-grid/input ngắn,
+  replay giữ Version/Id, submit key mới thay cụm và Version=2, status false→true.
+  Script không in password/token; giữ tài khoản test để truy vết kết quả.
+
+GET/POST dependency chưa sẵn sàng trả 503 ONBOARDING_UNAVAILABLE; selection sai
+trả 400 INVALID_ONBOARDING_SELECTION. Thiếu catalog deployment là lỗi cấu hình,
+không fallback sang bài không được xác minh. Không thêm schema/migration C12.
+
+## Hợp đồng feed K2 (C14)
 
 TasteFeed:Enabled=false trả feed cũ y nguyên. Khi true:
 
@@ -154,7 +213,7 @@ TasteFeed:Enabled=false trả feed cũ y nguyên. Khi true:
 3. Score = w_t*taste + w_r*recency + w_s*social + c*sqrt(ln(N)/(n_i+1)).
    taste=max_i(cosine(embedding,centroid_i)*weight_i). Redis lưu n_i (impressions
    bài) và N (tổng impressions). TasteFeed:* mặc định w_t=0.6, w_r=0.2,
-   w_s=0.2, c=0.1. Task ranker phải xử lý N=0 trước log.
+   w_s=0.2, c=0.1. FeedScorer dùng max(1,N) trước ln để xử lý N=0.
 4. Re-rank MMR lambda=0.7 trên embedding; trang 20 bài có 2 slot exploration.
 5. Mỗi FeedItem có reason theo DTO dưới. Không dùng category làm feature.
 

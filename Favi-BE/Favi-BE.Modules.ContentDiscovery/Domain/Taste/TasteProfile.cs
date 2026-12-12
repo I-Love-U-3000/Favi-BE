@@ -33,6 +33,15 @@ public sealed class TasteProfile : Entity
         return profile;
     }
 
+    public void ReplaceFromOnboarding(IReadOnlyList<float[]> selectedEmbeddings,
+        IReadOnlyList<float[]> globalCentroids)
+    {
+        var replacement = CreateFromOnboarding(ProfileId, selectedEmbeddings, globalCentroids);
+        _clusters.Clear();
+        _clusters.AddRange(replacement.Clusters);
+        Version++;
+    }
+
     public void ApplyLike(float[] embedding, double alpha = 0.2, double tau = 0.55)
     {
         var vector = TasteCluster.Normalize(embedding);
