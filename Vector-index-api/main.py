@@ -1,8 +1,9 @@
-import uuid, time, os, io
+import uuid, time, os, io, logging, random, math
 from collections import defaultdict, deque
 from typing import Optional, List, Dict
-from fastapi import FastAPI, HTTPException, Request, Depends  # type: ignore
-from pydantic import BaseModel, Field  # type: ignore
+from fastapi import FastAPI, HTTPException, Request, Depends, Query  # type: ignore
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, field_validator  # type: ignore
 import httpx  # type: ignore
 
 import torch  # type: ignore
@@ -34,6 +35,7 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 model, _, preprocess = open_clip.create_model_and_transforms(MODEL_NAME, pretrained=PRETRAINED)
 tokenizer = open_clip.get_tokenizer(MODEL_NAME)
 model = model.to(device).eval()
+logger = logging.getLogger(__name__)
 
 # ============================================================================
 # NSFW Detection - Heuristic-Based Approach
@@ -141,12 +143,18 @@ def detect_flesh_tones(image: Image.Image) -> float:
     except Exception:
         return 0.0
 
+def open_image(source) -> Image.Image:
+    image = Image.open(source)
+    image.load()
+    return image
+
+
 def load_image_from_url_or_path(image_url: str) -> Image.Image:
     try:
         if image_url.startswith("http://") or image_url.startswith("https://"):
             resp = requests.get(image_url, timeout=10)
             if resp.status_code == 200:
-                return Image.open(io.BytesIO(resp.content))
+                return open_image(io.BytesIO(resp.content))
 
         candidates = [
             image_url,
@@ -158,23 +166,22 @@ def load_image_from_url_or_path(image_url: str) -> Image.Image:
         ]
         for c in candidates:
             if os.path.exists(c):
-                return Image.open(c)
+                return open_image(c)
 
         if not (image_url.startswith("http://") or image_url.startswith("https://")):
             base = os.getenv("FAVI_URL", os.getenv("FRIENDS_URL", "http://favi-api:8080")).rstrip("/")
             try:
                 resp = requests.get(f"{base}/{image_url.lstrip('/')}", timeout=2)
                 if resp.status_code == 200:
-                    return Image.open(io.BytesIO(resp.content))
+                    return open_image(io.BytesIO(resp.content))
             except Exception:
                 pass
     except Exception as ex:
-        print(f"[WARN] Failed to load image {image_url}: {ex}")
+        logger.warning("IMAGE_LOAD_FAILED: %s", type(ex).__name__)
+        raise HTTPException(422, detail={"code": "IMAGE_LOAD_FAILED"}) from ex
 
-    # Resilient fallback: generate a deterministic 224x224 RGB image based on the image_url hash
-    h = abs(hash(image_url))
-    color = ((h & 0xFF), ((h >> 8) & 0xFF), ((h >> 16) & 0xFF))
-    return Image.new("RGB", (224, 224), color=color)
+    logger.warning("IMAGE_LOAD_FAILED: no readable image source")
+    raise HTTPException(422, detail={"code": "IMAGE_LOAD_FAILED"})
 
 def analyze_nsfw_probability(image_url: str) -> Dict[str, float]:
     """
@@ -240,6 +247,8 @@ def analyze_nsfw_probability(image_url: str) -> Dict[str, float]:
             "nsfw_probability": nsfw_probability,
             "confidence": skin_metrics["confidence"]
         }
+    except HTTPException:
+        raise
     except Exception as e:
         # Default to safe on error
         return {
@@ -290,6 +299,8 @@ def detect_nsfw(image_url: str) -> Dict[str, float]:
                 "pornography": nsfw_prob * 0.05,
                 "violent": 0.05
             }
+    except HTTPException:
+        raise
     except Exception:
         return {"safe": 1.0, "suggestive": 0.0, "hentai": 0.0, "pornography": 0.0, "violent": 0.0}
 
@@ -329,7 +340,7 @@ _IMAGE_VEC_CACHE: Dict[str, torch.Tensor] = {}
 def get_image_embedding(img_url: str) -> torch.Tensor:
     if img_url in _IMAGE_VEC_CACHE:
         return _IMAGE_VEC_CACHE[img_url]
-    try:
+    with torch.no_grad():
         img = load_image_from_url_or_path(img_url).convert("RGB")
         x = preprocess(img).unsqueeze(0).to(device)
         zi = model.encode_image(x)
@@ -337,14 +348,6 @@ def get_image_embedding(img_url: str) -> torch.Tensor:
         if len(_IMAGE_VEC_CACHE) < 5000:
             _IMAGE_VEC_CACHE[img_url] = zi
         return zi
-    except Exception as ex:
-        # Fallback deterministic tensor
-        h = abs(hash(img_url))
-        color = ((h & 0xFF), ((h >> 8) & 0xFF), ((h >> 16) & 0xFF))
-        fb = Image.new("RGB", (224, 224), color=color)
-        x = preprocess(fb).unsqueeze(0).to(device)
-        zi = model.encode_image(x)
-        return l2_normalize(zi)
 
 def encode_post_vec(image_urls: List[str], caption: str, alpha: float):
     """
@@ -504,12 +507,107 @@ def to_point_id(post_id: str) -> str:
     except ValueError:
         return str(uuid.uuid5(uuid.NAMESPACE_DNS, post_id))
 
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4096)
+
+    @field_validator("text")
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value
+
+
+class PostsEmbeddingIn(BaseModel):
+    postIds: List[str] = Field(min_length=1, max_length=1000)
+
+
+class VectorQuery(BaseModel):
+    vector: List[float] = Field(min_length=512, max_length=512)
+    limit: int = Field(default=40, ge=1, le=1000)
+
+    @field_validator("vector")
+    @classmethod
+    def valid_vector(cls, value):
+        if not all(math.isfinite(v) for v in value) or not any(value):
+            raise ValueError("vector must be finite and nonzero")
+        return value
+
+
+class MultiSearchIn(BaseModel):
+    vectors: List[VectorQuery] = Field(min_length=1, max_length=5)
+    excludeIds: List[str] = Field(default_factory=list, max_length=10000)
+
+
+@app.post("/embed/text")
+def embed_text(body: TextIn):
+    return {"vector": encode_text_vec(body.text)}
+
+
+@app.post("/embed/posts")
+def embed_posts(body: PostsEmbeddingIn):
+    points = client.retrieve(
+        collection_name=COLLECTION,
+        ids=list(dict.fromkeys(to_point_id(p) for p in body.postIds)),
+        with_vectors=True, with_payload=True,
+    )
+    return {"items": [
+        {"postId": str((p.payload or {}).get("post_id", p.id)), "vector": p.vector}
+        for p in points
+    ]}
+
+
+@app.post("/search/multi")
+def search_multi(body: MultiSearchIn):
+    query_filter = Filter(must_not=[
+        FieldCondition(key="post_id", match=MatchAny(any=body.excludeIds))
+    ]) if body.excludeIds else None
+    merged = {}
+    for query in body.vectors:
+        points = client.search(
+            collection_name=COLLECTION, query_vector=query.vector,
+            limit=query.limit, query_filter=query_filter, with_payload=True,
+        )
+        for point in points:
+            post_id = str((point.payload or {}).get("post_id", point.id))
+            if post_id in body.excludeIds:
+                continue
+            if post_id not in merged or point.score > merged[post_id]["score"]:
+                merged[post_id] = {"postId": post_id, "score": float(point.score)}
+    return {"items": sorted(merged.values(), key=lambda p: (-p["score"], p["postId"]))}
+
+
+@app.get("/vectors/sample")
+def sample_vectors(limit: int = Query(default=1000, ge=1, le=10000)):
+    # Reservoir sampling is uniform across all points, unlike a random UUID offset.
+    sample, seen, offset = [], 0, None
+    while True:
+        points, offset = client.scroll(
+            collection_name=COLLECTION, limit=256, offset=offset,
+            with_vectors=True, with_payload=True,
+        )
+        for point in points:
+            seen += 1
+            item = {"postId": str((point.payload or {}).get("post_id", point.id)),
+                    "vector": point.vector}
+            if len(sample) < limit:
+                sample.append(item)
+            else:
+                index = random.randrange(seen)
+                if index < limit:
+                    sample[index] = item
+        if offset is None:
+            break
+    return {"items": sample}
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
 
 @app.get("/depsz")
-async def depsz():
+def depsz():
     try:
         _ = client.get_collections()
         return {"ok": True}
@@ -517,7 +615,7 @@ async def depsz():
         raise HTTPException(status_code=503, detail=str(e))
 
 @app.get("/stats")
-async def get_stats():
+def get_stats():
     ensure_collection()
     try:
         info = client.get_collection(COLLECTION)
@@ -530,7 +628,7 @@ async def get_stats():
         return {"collection": COLLECTION, "points_count": 0, "error": str(e)}
 
 @app.post("/nsfw/check", response_model=NSFWCheckResponse)
-async def check_nsfw(body: NSFWCheckRequest):
+def check_nsfw(body: NSFWCheckRequest):
     """
     Check if images and/or caption contain NSFW content.
 
@@ -588,7 +686,7 @@ async def check_nsfw(body: NSFWCheckRequest):
     )
 
 @app.post("/posts", dependencies=[Depends(rate_limit(limiter_post))])
-async def index_post(body: PostIn):
+def index_post(body: PostIn):
     """
     Index một bài đăng với nhiều ảnh.
     """
@@ -616,7 +714,7 @@ async def index_post(body: PostIn):
     return {"ok": True, "post_id": body.post_id, "image_count": len(body.image_urls)}
 
 @app.post("/bulk_posts", dependencies=[Depends(rate_limit(limiter_bulk))])
-async def bulk_posts(body: BulkIn):
+def bulk_posts(body: BulkIn):
     """
     Bulk index nhiều bài đăng, mỗi bài có thể có nhiều ảnh.
     """
@@ -651,8 +749,8 @@ async def bulk_posts(body: BulkIn):
 
 @app.get("/search", response_model=List[SearchOut], dependencies=[Depends(rate_limit(limiter_search))])
 async def search(user_id: Optional[str] = None, q: str = "", k: int = 10):
-    ensure_collection()
-    qvec = encode_text_vec(q or "")
+    await run_in_threadpool(ensure_collection)
+    qvec = await run_in_threadpool(encode_text_vec, q or "")
     friends: List[str] = await get_friends(user_id) if user_id else []
 
     should = []
@@ -676,7 +774,7 @@ async def search(user_id: Optional[str] = None, q: str = "", k: int = 10):
 
     query_filter = Filter(should=should) if should else None
 
-    res = client.search(
+    res = await run_in_threadpool(client.search,
         collection_name=COLLECTION,
         query_vector=qvec,
         limit=k,
