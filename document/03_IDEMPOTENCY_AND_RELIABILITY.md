@@ -141,3 +141,15 @@ public async Task Handle(PostReactionToggledIntegrationEvent notification, Cance
 ```
 
 **Architectural Invariant**: The composite key `(messageId, consumerName)` constitutes the unique idempotency boundary. A single event can be handled by multiple independent consumers without cross-consumer interference.
+
+### 3.4 Fan-out reaction Like (C13)
+
+OutboxProcessor dispatches sequentially to every registered consumer matching
+MessageType, including notification and host PostLikeTasteConsumer. It attempts
+remaining consumers even if one fails, then marks the outbox Failed/Poisoned
+using the existing retry policy; Processed requires all consumers to succeed.
+On replay, each consumer uses its own (messageId, consumerName) inbox key.
+The taste adapter fetches embeddings outside the DB transaction and commits
+its taste state and inbox completion atomically in an isolated scope. A failure
+rolls back both; existing unique inbox index and taste Version token protect
+concurrent delivery. See document/10_TASTE_PROFILE_AND_FEED.md for the full flow.

@@ -14,6 +14,11 @@ public static class ContentDiscoveryModuleDiExtensions
         services.AddScoped<IColdStartQueryReader, ColdStartQueryReader>();
         services.AddScoped<IGraphCandidateSource, NoGraphCandidateSource>();
         services.AddScoped<ITasteProfileRepository, TasteProfileRepository>();
+        services.AddScoped<Favi_BE.BuildingBlocks.Application.Inbox.IInboxConsumer, PostLikeTasteConsumer>();
+        services.AddOptions<TasteLikeOptions>().BindConfiguration("TasteFeed")
+            .Validate(o => double.IsFinite(o.Alpha) && o.Alpha > 0 && o.Alpha <= 1 &&
+                double.IsFinite(o.Tau) && o.Tau >= -1 && o.Tau <= 1, "Invalid TasteFeed Alpha/Tau")
+            .ValidateOnStart();
         services.AddHttpClient<ITasteOnboarding, TasteOnboarding>(client =>
             client.Timeout = TimeSpan.FromSeconds(90));
 

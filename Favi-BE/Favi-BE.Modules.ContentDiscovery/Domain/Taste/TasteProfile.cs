@@ -11,6 +11,14 @@ public sealed class TasteProfile : Entity
 
     private TasteProfile() { }
 
+    public static TasteProfile CreateFromLike(Guid profileId, float[] embedding)
+    {
+        if (profileId == Guid.Empty) throw new ArgumentException("Profile ID is required.", nameof(profileId));
+        var profile = new TasteProfile { ProfileId = profileId };
+        profile._clusters.Add(new TasteCluster("like", embedding, "", 1));
+        return profile;
+    }
+
     public static TasteProfile CreateFromOnboarding(Guid profileId,
         IReadOnlyList<float[]> selectedEmbeddings, IReadOnlyList<float[]> globalCentroids)
     {

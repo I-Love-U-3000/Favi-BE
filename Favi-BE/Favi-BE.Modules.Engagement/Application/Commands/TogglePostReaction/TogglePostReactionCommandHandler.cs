@@ -43,7 +43,7 @@ internal sealed class TogglePostReactionCommandHandler : IRequestHandler<ToggleP
             try
             {
                 await _repo.SaveAsync(cancellationToken);
-                _domainEvents.Raise(new PostReactionAddedDomainEvent(request.ActorId, request.PostId, DateTime.UtcNow));
+                _domainEvents.Raise(new PostReactionAddedDomainEvent(request.ActorId, request.PostId, DateTime.UtcNow, request.Type));
                 return ReactionCommandResult.Added(request.Type);
             }
             catch (Exception ex) when (ex.GetType().Name.Contains("DbUpdateException") || ex.InnerException?.Message.Contains("23505") == true)

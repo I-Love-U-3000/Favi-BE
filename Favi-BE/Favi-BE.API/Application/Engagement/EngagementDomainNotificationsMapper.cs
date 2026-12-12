@@ -78,7 +78,8 @@ internal sealed class EngagementDomainNotificationsMapper : IModuleDomainEventMa
             Message: $"{actor.DisplayName ?? actor.Username} reacted to your post",
             ActorUsername: actor.Username,
             ActorDisplayName: actor.DisplayName,
-            ActorAvatarUrl: actor.AvatarUrl);
+            ActorAvatarUrl: actor.AvatarUrl,
+            ReactionType: e.ReactionType?.ToString());
 
         return Wrap(integrationEvent, typeof(PostReactionToggledIntegrationEvent), e.OccurredOnUtc, correlationId, causationId);
     }

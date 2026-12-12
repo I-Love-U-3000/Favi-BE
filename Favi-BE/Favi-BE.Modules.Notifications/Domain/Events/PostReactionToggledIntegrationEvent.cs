@@ -13,5 +13,6 @@ public sealed record PostReactionToggledIntegrationEvent(
     string Message,
     string ActorUsername,
     string? ActorDisplayName,
-    string? ActorAvatarUrl
+    string? ActorAvatarUrl,
+    string? ReactionType = null
 );

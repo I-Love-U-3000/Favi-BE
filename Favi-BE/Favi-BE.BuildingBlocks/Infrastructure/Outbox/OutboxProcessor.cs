@@ -61,9 +61,9 @@ public sealed class OutboxProcessor : BackgroundService
                 ["CorrelationId"] = message.CorrelationId
             });
 
-            var consumer = consumers.FirstOrDefault(c => c.MessageType == message.Type);
+            var matchingConsumers = consumers.Where(c => c.MessageType == message.Type).ToList();
 
-            if (consumer is null)
+            if (matchingConsumers.Count == 0)
             {
                 // No consumer registered for this message type.
                 // Could be an in-process-only domain event already handled by MediatR Publish.
@@ -83,7 +83,19 @@ public sealed class OutboxProcessor : BackgroundService
                     "Dispatching OutboxMessageId: {OutboxMessageId}, Type: {MessageType}, CorrelationId: {CorrelationId}",
                     message.Id, message.Type, message.CorrelationId);
 
-                await consumer.HandleAsync(message.Id.ToString(), message.Payload, cancellationToken);
+                List<Exception> failures = [];
+                foreach (var consumer in matchingConsumers)
+                {
+                    try
+                    {
+                        await consumer.HandleAsync(message.Id.ToString(), message.Payload, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add(ex);
+                    }
+                }
+                if (failures.Count > 0) throw new AggregateException(failures);
 
                 message.Status = OutboxMessageStatus.Processed;
                 message.ProcessedOnUtc = DateTime.UtcNow;

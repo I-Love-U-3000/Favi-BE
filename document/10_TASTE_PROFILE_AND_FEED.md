@@ -310,3 +310,74 @@ TasteFeed__Enabled=false trên hai replica trả payload cũ không có reason v
 không ghi taste impressions; phục hồi true và giữ hai replica healthy.
 Log taste_feed_scoring_ms được kiểm sau request. Không kiểm tải lớn; quét catalog
 exploration có chi phí tuyến tính khi phải tìm bài cũ ít lượt hiển thị.
+
+## Consumer Like C13
+
+Engagement truyền ReactionType từ TogglePostReactionCommand qua
+PostReactionAddedDomainEvent sang PostReactionToggledIntegrationEvent. Field mới
+là string nullable trong integration event; thiếu field không được suy diễn là
+Like. Consumer notification hiện có giữ nguyên hành vi. Không đổi model CLIP,
+key, schema hoặc migration. DI consumer và options ở AddContentDiscoveryModule.
+
+PostLikeTasteConsumer là adapter host trong Application/ContentDiscovery, dùng
+AppDbContext duy nhất và ITasteProfileRepository; không thêm tham chiếu giữa các
+module. Chỉ ReactionType="Like" cập nhật gu của ActorId. Reaction khác và payload
+cũ thiếu ReactionType được acknowledge nhưng không gọi vector service/đổi gu.
+Unlike không phát event thêm reaction, vì vậy không hoàn tác hoặc cập nhật gu.
+Giữ nguyên phạm vi event hiện có: self-reaction bị mapper chặn; đổi loại reaction
+đã tồn tại không phát PostReactionAddedDomainEvent. C13 không thay các quy tắc đó.
+
+Luồng xử lý:
+
+1. Tạo scope DB riêng để rollback không để aggregate dirty trong scope batch
+   outbox/consumer khác. Đọc inbox AsNoTracking để bỏ qua replay đã hoàn tất.
+2. Like gọi một batch POST /embed/posts {postIds:[postId]} qua TasteCandidateSource
+   (timeout 15 giây). Network hoàn tất trước transaction DB. Thiếu/sai vector
+   hoặc HTTP lỗi phải throw, không acknowledge để outbox retry; không tạo vector giả.
+3. Mở transaction, gọi IInbox.TryStartProcessingAsync(messageId,
+   nameof(PostLikeTasteConsumer), type, payload). Khóa dedupe là messageId outbox,
+   không phải EventId trong payload; mỗi consumer có tên riêng.
+4. Load tracking qua FindForUpdateAsync. Chưa có profile: CreateFromLike tạo đúng
+   một cụm source=like, label rỗng, unlocked, centroid L2 512-d, weight=1,
+   Version=1. Đã có: ApplyLike dùng TasteFeed:Alpha=0.2 và TasteFeed:Tau=0.55.
+   Options validate finite, Alpha trong (0,1], Tau trong [-1,1] khi khởi động.
+   Cờ TasteFeed:Enabled chỉ điều khiển feed; không chặn học từ Like.
+5. Transaction chạy trong Npgsql execution strategy; mỗi transient retry tạo scope
+   DB mới và kiểm lại inbox, không gọi lại vector service. Lưu aggregate,
+   MarkProcessedAsync rồi commit cùng transaction. Exception
+   rollback cả state và inbox; dispose scope loại bỏ tracked state, outbox retry.
+   Không MarkFailed sau rollback vì có thể ghi đè inbox đã được replica khác
+   hoàn tất. Unique index (messageId,consumer) và token Version hiện có ngăn
+   duplicate đồng thời/ghi đè gu; xung đột insert/update rollback và retry qua outbox.
+6. Locked cluster giữ nguyên centroid, weight, label, timestamp; Like gần cụm
+   khóa là no-op cả Version. Cụm mới/EMA/merge tuân đúng invariant aggregate C11.
+
+OutboxProcessor fan-out tuần tự tới mọi IInboxConsumer có MessageType trùng.
+Một consumer lỗi vẫn thử các consumer còn lại; chỉ đánh dấu outbox Processed khi
+mọi consumer thành công. Retry gọi lại fan-out, từng consumer tự dedupe qua IInbox.
+Giữ chính sách hiện có: 5 lần thất bại chuyển Poisoned, cần vận hành xử lý/replay;
+không thêm cơ chế retry hoặc sửa InboxProcessor trong C13.
+
+Kiểm chứng C13:
+
+- PostLikeTasteConsumerTests: first Like, replay cùng messageId, EMA với Alpha/Tau
+  cấu hình, cụm mới, locked no-op, bỏ qua Love/Unlike/payload cũ, thiếu embedding
+  không acknowledge và retry được.
+- OutboxFanOutTests: hai consumer cùng type; consumer đầu lỗi vẫn chạy consumer
+  sau; retry không lặp side effect đã hoàn tất.
+- SmokeTasteLike.ps1: tài khoản local riêng, bốn vector có cosine cặp <0.55;
+  Like đầu tạo profile rồi ba Like khác gu tăng cụm; đọc taste_clusters bằng psql,
+  replay riêng outbox của user test và kiểm fingerprint/Version không đổi;
+  Unlike không đổi gu. HTTP timeout 30s, psql 20s, chờ consumer tối đa 45s.
+  Không phụ thuộc GET /api/taste/profile (thuộc C15), không in password/JWT.
+  Script giữ user test để truy vết và không stop/down stack.
+
+Rollback C13: revert commit C13; không có migration cần rollback. Profile đã học
+được giữ lại. Không tự xóa dữ liệu gu hoặc sửa inbox đã xử lý khi rollback.
+
+Kết quả C13 ngày 13/12/2026: 20 unit tests liên quan và 67 architecture tests pass.
+Smoke API/psql pass: Like đầu + ba bài khác gu tăng Version/cụm 1→4; replay
+giữ nguyên fingerprint/Version, Unlike không đổi gu. Stack giữ chạy. Npgsql
+retry yêu cầu bọc transaction trong CreateExecutionStrategy; scope mới mỗi lần
+thử tránh tái sử dụng aggregate sau rollback. Bản kiểm local dùng dotnet publish
+rồi compose cp assembly/restart hai API; không tạo Docker build context.
