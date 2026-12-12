@@ -43,7 +43,7 @@ public sealed class TasteProfileController(IMediator mediator) : ControllerBase
     private Task<IActionResult> Edit(EditTasteCommand command, CancellationToken ct)
         => Execute(async () => {
             var profile = await mediator.Send(command, ct);
-            return new { profile.ProfileId, profile.Version, profile.Clusters };
+            return TasteProfileView.From(profile);
         }, ct);
 
     private ObjectResult Error(int status, string code, string message)

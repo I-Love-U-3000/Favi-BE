@@ -36,7 +36,7 @@ public sealed class TasteOnboardingController(IMediator mediator) : ControllerBa
         try
         {
             var profile = await mediator.Send(new SubmitOnboardingCommand(User.GetUserId(), request.PostIds), ct);
-            return Ok(new { profile.ProfileId, profile.Version, profile.Clusters });
+            return Ok(Favi_BE.Modules.ContentDiscovery.Application.Contracts.TasteProfileView.From(profile));
         }
         catch (ArgumentException) { return BadRequest(new { code = "INVALID_ONBOARDING_SELECTION" }); }
         catch (DbUpdateConcurrencyException) { return Conflict(new { code = "CONCURRENCY_CONFLICT" }); }

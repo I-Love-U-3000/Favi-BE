@@ -27,11 +27,14 @@ public sealed class PostLikeTasteConsumer(IServiceScopeFactory scopeFactory,
                 m.Consumer == consumer && m.Status == InboxMessageStatus.Processed, cancellationToken)) return;
 
         float[]? embedding = null;
+        string? label = null;
         if (reaction.ReactionType == "Like")
         {
             var embeddings = await vectors.EmbeddingsAsync([reaction.PostId], cancellationToken);
             if (!embeddings.TryGetValue(reaction.PostId, out embedding))
                 throw new InvalidOperationException("Post embedding is unavailable.");
+            try { label = await TasteClusterLabels.ResolveAsync(db, vectors, embedding, cancellationToken); }
+            catch (HttpRequestException) { label = TasteClusterLabels.FromTags([]); }
         }
 
         await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
@@ -46,8 +49,15 @@ public sealed class PostLikeTasteConsumer(IServiceScopeFactory scopeFactory,
             {
                 var repository = attempt.ServiceProvider.GetRequiredService<ITasteProfileRepository>();
                 var profile = await repository.FindForUpdateAsync(reaction.ActorId, cancellationToken);
-                if (profile is null) repository.Add(TasteProfile.CreateFromLike(reaction.ActorId, embedding));
+                var previousIds = profile?.Clusters.Select(c => c.Id).ToHashSet() ?? [];
+                if (profile is null)
+                {
+                    profile = TasteProfile.CreateFromLike(reaction.ActorId, embedding);
+                    repository.Add(profile);
+                }
                 else profile.ApplyLike(embedding, settings.Value.Alpha, settings.Value.Tau);
+                profile.NameMissingClusters(profile.Clusters.Where(c => !previousIds.Contains(c.Id))
+                    .ToDictionary(c => c.Id, _ => label!), partOfMutation: true);
                 await repository.SaveChangesAsync(cancellationToken);
             }
             await inbox.MarkProcessedAsync(messageId, consumer, cancellationToken);

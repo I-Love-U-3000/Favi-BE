@@ -19,8 +19,12 @@ public static class ContentDiscoveryModuleDiExtensions
             .Validate(o => double.IsFinite(o.Alpha) && o.Alpha > 0 && o.Alpha <= 1 &&
                 double.IsFinite(o.Tau) && o.Tau >= -1 && o.Tau <= 1, "Invalid TasteFeed Alpha/Tau")
             .ValidateOnStart();
-        services.AddHttpClient<ITasteOnboarding, TasteOnboarding>(client =>
-            client.Timeout = TimeSpan.FromSeconds(90));
+        services.AddHttpClient<ITasteOnboarding, TasteOnboarding>((sp, client) =>
+        {
+            client.BaseAddress = new Uri(sp.GetRequiredService<IConfiguration>()["VectorIndex:BaseUrl"]
+                ?? "http://vector-index-api:8080");
+            client.Timeout = TimeSpan.FromSeconds(90);
+        });
         services.AddHttpClient<ITasteEditor, TasteEditor>((sp, client) =>
         {
             client.BaseAddress = new Uri(sp.GetRequiredService<IConfiguration>()["VectorIndex:BaseUrl"]

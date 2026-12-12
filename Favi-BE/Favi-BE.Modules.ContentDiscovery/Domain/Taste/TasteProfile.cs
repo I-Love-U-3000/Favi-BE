@@ -102,6 +102,34 @@ public sealed class TasteProfile : Entity
         Version++;
     }
 
+    public static string UniqueLabel(string label, IEnumerable<string> existing)
+    {
+        var used = existing.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        label = label.Trim();
+        if (label.Length == 0) label = "Khám phá";
+        var root = label[..Math.Min(label.Length, 40)];
+        var candidate = root;
+        for (var number = 2; used.Contains(candidate); number++)
+        {
+            var suffix = " " + number;
+            candidate = root[..Math.Min(root.Length, 40 - suffix.Length)] + suffix;
+        }
+        return candidate;
+    }
+
+    // Creation/update already advances Version; lazy backfill is a separate mutation.
+    public void NameMissingClusters(IReadOnlyDictionary<Guid, string> names, bool partOfMutation)
+    {
+        var changed = false;
+        foreach (var cluster in _clusters.Where(c => string.IsNullOrWhiteSpace(c.Label)))
+        {
+            if (!names.TryGetValue(cluster.Id, out var name)) continue;
+            cluster.Rename(UniqueLabel(name, _clusters.Select(c => c.Label)));
+            changed = true;
+        }
+        if (changed && !partOfMutation) Version++;
+    }
+
     public void Rename(Guid id, string label)
     {
         TasteCluster.ValidateLabel(label);

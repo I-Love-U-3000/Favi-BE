@@ -33,6 +33,8 @@ public sealed class PostLikeTasteConsumerTests
         public int Calls { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri!.AbsolutePath == "/search/multi")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = Array.Empty<object>() }) };
             Calls++;
             Assert.Equal("/embed/posts", request.RequestUri!.AbsolutePath);
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);

@@ -5,9 +5,14 @@ using MediatR;
 namespace Favi_BE.Modules.ContentDiscovery.Application.Contracts;
 
 public sealed record TasteImage(Guid PostId, string MediaUrl);
-public sealed record TasteClusterView(Guid Id, float[] Centroid, double Weight, bool Locked,
+public sealed record TasteClusterView(Guid Id, double Weight, bool Locked,
     string Label, string Source, DateTime UpdatedAt, IReadOnlyList<TasteImage> Images);
-public sealed record TasteProfileView(Guid ProfileId, int Version, IReadOnlyList<TasteClusterView> Clusters);
+public sealed record TasteProfileView(Guid ProfileId, int Version, IReadOnlyList<TasteClusterView> Clusters)
+{
+    public static TasteProfileView From(TasteProfile profile) => new(profile.ProfileId, profile.Version,
+        profile.Clusters.Select(c => new TasteClusterView(c.Id, c.Weight, c.Locked, c.Label,
+            c.Source, c.UpdatedAt, [])).ToArray());
+}
 public enum TasteEdit { Delete, Patch, Images, Keyword }
 public sealed record TasteProfileQuery(Guid UserId) : IQuery<TasteProfileView>;
 public sealed record EditTasteCommand(Guid UserId, TasteEdit Edit, Guid ClusterId = default,

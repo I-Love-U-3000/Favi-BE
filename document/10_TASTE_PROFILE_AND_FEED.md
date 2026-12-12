@@ -35,7 +35,7 @@ NaN/Infinity, source sai, label null/quá dài và ProfileId rỗng.
   cosine >= tau và cụm không khóa, cập nhật normalize((1-alpha)c + alpha*e),
   cộng 0.05 vào weight thô rồi chuẩn hóa phần không khóa. Nếu cụm gần nhất khóa
   và cosine >= tau, toàn bộ thao tác là no-op, kể cả Version/UpdatedAt.
-- Khi cosine < tau, tạo cụm source=like, label rỗng, weight thô 0.05. Nếu đầy,
+- Khi cosine < tau, tạo cụm source=like, label tự động (tag phổ biến nhất của bài gần centroid, xem mục Đặt tên cụm tự động), weight thô 0.05. Nếu đầy,
   gộp hai cụm không khóa có cosine cao nhất trước. Nếu không đủ hai cụm không
   khóa khi đầy, hoặc tất cả cụm khóa, bỏ qua Like; tuyệt đối không mở khóa/gộp
   cụm khóa để lấy chỗ. Weight/centroid/metadata/UpdatedAt của cụm khóa giữ nguyên
@@ -109,10 +109,10 @@ DTO:
 ```typescript
 type TasteSource = 'onboarding' | 'like' | 'image' | 'keyword';
 type TasteClusterDto = {
-  id: string; centroid: number[]; weight: number; locked: boolean;
+  id: string; weight: number; locked: boolean;
   label: string; source: TasteSource; updatedAt: string;
   images?: {postId: string; mediaUrl: string}[]; // GET profile bổ sung tối đa 3 ảnh
-}; // centroid có đúng 512 phần tử finite, L2=1
+}; // centroid 512 chiều chỉ giữ nội bộ, không bao giờ trả qua API (C17)
 type TasteProfileDto = {
   profileId: string; clusters: TasteClusterDto[]; version: number;
 };
@@ -176,9 +176,9 @@ Không thay schema, không thêm migration, không thay key/model/category hay f
   UUID hoặc kiểu dữ liệu sai cũng trả envelope 400 INVALID_TASTE_INPUT.
 - From-images: 1–10 UUID không rỗng, không trùng; kiểm quyền theo batch DB rồi
   gọi một `/embed/posts`, yêu cầu đủ vector. Trung bình các embedding L2 rồi
-  chuẩn hóa centroid; mean zero trả 400. Source=image, label rỗng.
+  chuẩn hóa centroid; mean zero trả 400. Source=image, label tự động (xem mục Đặt tên cụm tự động).
 - From-keyword: trim text rồi gọi `/embed/text`, kiểm finite/nonzero/512 chiều,
-  chuẩn hóa L2. Source=keyword, label rỗng. Không lưu text gốc vào label hoặc log.
+  chuẩn hóa L2. Source=keyword, label = chính từ khoá (trim, tối đa 40 ký tự, thêm số 2, 3 nếu trùng). Không lưu text gốc vào label hoặc log.
 - Hai route tạo: profile chưa có dùng `CreateWithCluster`, Version=1, weight=1.
   Profile có rồi dùng AddCluster và chuẩn hóa weight (weight thô mới 0.05).
   Adapter kiểm tra đủ 5 cụm **trước** gọi vector/mutation, trả 409 TASTE_PROFILE_FULL;
@@ -459,3 +459,20 @@ giữ nguyên fingerprint/Version, Unlike không đổi gu. Stack giữ chạy. 
 retry yêu cầu bọc transaction trong CreateExecutionStrategy; scope mới mỗi lần
 thử tránh tái sử dụng aggregate sau rollback. Bản kiểm local dùng dotnet publish
 rồi compose cp assembly/restart hai API; không tạo Docker build context.
+
+## Đặt tên cụm tự động và DTO gọn (C17)
+
+- Cụm tạo từ onboarding, like (cụm mới), from-images không còn label rỗng. Label =
+  tag phổ biến nhất trong 10 bài k-NN gần centroid (`/search/multi`, bỏ bài NSFW,
+  archived, đã xoá); bảng map tag→nhãn VI nằm trong `TasteClusterLabels` (ví dụ
+  travel/nature/landscape → "Du lịch & thiên nhiên"), tag lạ viết hoa chữ đầu, không
+  có tag thì "Khám phá". From-keyword: label = chính từ khoá.
+- `TasteProfile.UniqueLabel` bảo đảm không trùng tên trong cùng hồ sơ (thêm " 2", " 3",
+  tối đa 40 ký tự). Like consumer nuốt lỗi HTTP khi đặt tên (dùng "Khám phá") để không
+  chặn cập nhật gu.
+- Backfill: GET /api/taste/profile gặp cụm label rỗng thì đặt tên và lưu lại một lần
+  (Version tăng 1).
+- ReasonBuilder: label rỗng → "Giống gu của bạn" (không in dấu nháy rỗng).
+- `TasteClusterView` và response của onboarding submit/edit không còn centroid
+  (`TasteProfileView.From` cho response ghi, ảnh đại diện chỉ có ở GET).
+- `TasteOnboarding` HttpClient nay có BaseAddress VectorIndex:BaseUrl để gọi k-NN.

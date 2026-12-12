@@ -134,6 +134,7 @@ public sealed class TasteOnboarding(
             repository.Add(profile);
         }
         else profile.ReplaceFromOnboarding(embeddings, grid.Centroids);
+        await TasteClusterLabels.FillAsync(profile, db, new TasteCandidateSource(http), ct);
         await repository.SaveChangesAsync(ct);
         return profile;
     }

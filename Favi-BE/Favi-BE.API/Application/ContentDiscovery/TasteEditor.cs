@@ -38,6 +38,13 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
     {
         var profile = await profiles.ReadAsync(userId, ct);
         if (profile is null) return new(userId, 0, []);
+        if (profile.Clusters.Any(c => string.IsNullOrWhiteSpace(c.Label)))
+        {
+            profile = await profiles.FindForUpdateAsync(userId, ct)
+                ?? throw new HttpRequestException("Taste profile disappeared during backfill.");
+            await TasteClusterLabels.FillAsync(profile, db, vectors, ct, partOfMutation: false);
+            await profiles.SaveChangesAsync(ct);
+        }
         var clusters = new List<TasteClusterView>();
         foreach (var cluster in profile.Clusters)
         {
@@ -61,7 +68,7 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
                     .Select(p => new TasteImage(p.PostId, visible[p.PostId])));
                 if (items.Length < 1000) break;
             }
-            clusters.Add(new(cluster.Id, cluster.Centroid, cluster.Weight, cluster.Locked, cluster.Label,
+            clusters.Add(new(cluster.Id, cluster.Weight, cluster.Locked, cluster.Label,
                 cluster.Source, cluster.UpdatedAt, images));
         }
         return new(profile.ProfileId, profile.Version, clusters);
@@ -114,12 +121,15 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
                     ?? throw new HttpRequestException("Missing text embedding.");
                 centroid = NormalizeEmbedding(embedding.Vector);
             }
+            var label = TasteProfile.UniqueLabel(command.Edit == TasteEdit.Keyword ? command.Text!.Trim()
+                : await TasteClusterLabels.ResolveAsync(db, vectors, centroid, ct),
+                profile?.Clusters.Select(c => c.Label) ?? []);
             if (profile is null)
             {
-                profile = TasteProfile.CreateWithCluster(command.UserId, source, centroid, "");
+                profile = TasteProfile.CreateWithCluster(command.UserId, source, centroid, label);
                 profiles.Add(profile);
             }
-            else profile.AddCluster(source, centroid, "");
+            else profile.AddCluster(source, centroid, label);
         }
         await profiles.SaveChangesAsync(ct);
         return profile;

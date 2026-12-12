@@ -6,6 +6,7 @@ public sealed class ReasonBuilder
         ? new("explore", "Bài mới đang tìm khán giả")
         : candidate.Candidate.Social ? new("social", "Từ người bạn theo dõi")
         : candidate.Cluster is { } cluster
-            ? new("taste", $"Giống gu '{cluster.Label}' của bạn", cluster.Id, cluster.Label)
+            ? new("taste", string.IsNullOrWhiteSpace(cluster.Label) ? "Giống gu của bạn"
+                : $"Giống gu '{cluster.Label}' của bạn", cluster.Id, cluster.Label)
             : new("new", "Bài mới dành cho bạn");
 }
