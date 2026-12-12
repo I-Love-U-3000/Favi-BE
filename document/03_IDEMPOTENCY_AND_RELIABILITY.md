@@ -37,11 +37,20 @@ Implemented at `Favi-BE.API/Middleware/IdempotencyMiddleware.cs`.
 - **Scope**: All state-mutating HTTP methods: `POST`, `PUT`, `PATCH`, `DELETE` targeting routes with the `/api/` prefix.
 - **Required Header**: `Idempotency-Key` (a client-generated unique string, e.g., UUIDv4, max 128 characters).
 - **Excluded Prefixes (Bypass list)**:
-  - Authentication endpoints: `/api/auth/login`, `/api/auth/register`, `/api/auth/refresh-token`, `/api/auth/forgot-password`, `/api/auth/reset-password`.
+  - Authentication endpoints: `/api/auth/login`, `/api/auth/register`, `/api/auth/refresh`, `/api/auth/forgot-password`, `/api/auth/reset-password`.
   - Health checks & API Docs: `/health`, `/scalar`, `/openapi`.
   - Realtime WebSocket Hubs: `/chatHub`, `/notificationHub`, `/callHub`.
   - Batch operations / search: `/api/search`, `/api/posts/batch`, `/api/seed`.
-  - Multipart file uploads (`context.Request.HasFormContentType = true`).
+  - Form requests, including multipart file uploads (`context.Request.HasFormContentType = true`). These requests bypass both header enforcement and replay caching; successful form post creation does not prove duplicate prevention.
+
+### 2.1.1 Refresh route and frontend key lifecycle
+- Only `/api/auth/refresh` is listed because `AuthController` exposes `POST refresh` and has no `refresh-token` alias. Its body is a JSON string containing the refresh token, not an object. It may be called without an idempotency key.
+- `JwtService.ValidateRefresh` disables inbound claim mapping to preserve the JWT `sub` claim consumed by the refresh handler. Signature, issuer, audience, lifetime, and `type = refresh` validation remain required. Invalid tokens raising `SecurityTokenException` or `ArgumentException` return null, allowing the endpoint to return `401 INVALID_REFRESH_TOKEN` instead of an unhandled `500`.
+- The existing matcher uses `StartsWith`, so longer paths (including the old `refresh-token` spelling) still match the refresh prefix. Exact route matching is outside C02.
+- The frontend shared API wrapper creates a fresh `crypto.randomUUID()` for each `POST`, `PUT`, `PATCH`, or `DELETE` operation before its first fetch. Caller-supplied `Idempotency-Key` headers take precedence, allowing callers to retain the key when explicitly retrying the same operation.
+- The existing retry after a `401` refreshes the access token, then reuses the original operation key and body. The refresh request uses its own key. No network retry policy is added; a separate wrapper invocation represents a new operation unless the caller supplies the original key.
+- Headers are normalized using `Headers`; FormData requests leave `Content-Type` unset so the browser generates the multipart boundary. The frontend still sends a key for these requests, but the backend currently bypasses them.
+- Keys must never be shared across different operations: Redis keys are scoped by user and key, not route or body. Successful responses replay for five minutes.
 
 ### 2.2 Error Codes & Responses
 - Missing `Idempotency-Key` header: Returns `400 Bad Request` with error code `MISSING_IDEMPOTENCY_KEY`.

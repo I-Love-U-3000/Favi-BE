@@ -21,7 +21,7 @@ public class IdempotencyMiddleware
         "/openapi",
         "/api/auth/login",
         "/api/auth/register",
-        "/api/auth/refresh-token",
+        "/api/auth/refresh",
         "/api/auth/forgot-password",
         "/api/auth/reset-password",
         "/api/seed",

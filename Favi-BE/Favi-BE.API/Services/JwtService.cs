@@ -75,11 +75,21 @@ namespace Favi_BE.Services
         {
             var tvp = _baseValidation.Clone();
             tvp.TokenDecryptionKey = null;
-            var handler = new JwtSecurityTokenHandler();
-            var principal = handler.ValidateToken(token, tvp, out var _);
-            // giống Spring: yêu cầu claim "type" = refresh  :contentReference[oaicite:6]{index=6}
-            if (principal.FindFirst("type")?.Value != "refresh") return null;
-            return principal;
+            var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+            try
+            {
+                var principal = handler.ValidateToken(token, tvp, out var _);
+                if (principal.FindFirst("type")?.Value != "refresh") return null;
+                return principal;
+            }
+            catch (SecurityTokenException)
+            {
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
         }
     }
 }
