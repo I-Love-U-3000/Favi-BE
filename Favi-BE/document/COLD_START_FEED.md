@@ -169,3 +169,17 @@ update tăng đúng một lần. Các kiểm tra InMemory trước đó vẫn gi
 Engine, frontend onboarding và integration load test là việc tiếp theo; không
 thuộc phần backend KISS này. Branch độc lập moderation nên chỉ biết IsNSFW legacy,
 không bảo đảm pending image đã được kiểm duyệt hoặc violence được phát hiện trên main.
+
+## C03 seed catalog topic mapping
+
+Seed classification uses source Unsplash captions, not random category rotation.
+The 4,900 regular records exclude the separate moderation fixture catalog.
+Water/sea, sky/night and plants/flowers map to nature; landscape also maps to
+travel. Portraits map to lifestyle; city, food, technology, sports/fitness and
+art/lifestyle use matching topic codes. Animal tags remain animals for audit,
+but animals is not currently an onboarding interest code. No interest catalog
+change is included. Other records have no invented topic tags. Category labels
+and eval_eligible live in the catalog, not a new database column. Eligibility
+requires at least 100 records in a category and excludes other. See
+../../document/06_VERSION_CONTROL_AND_DATABASE_MIGRATIONS.md section 4.3 for
+classification priorities, quality gates, local assets and coordinated reset.

@@ -172,3 +172,88 @@ Prior to completing the seed routine, an automated integrity suite validates:
 - Zero orphan records with invalid foreign keys.
 - Every post links to at least one valid media attachment.
 - Follower/following counter denormalizations on `profiles` match table counts in `follows` with 100% precision.
+
+### 4.3 C03 source-based regular post catalog
+
+The regular catalog contains exactly 4,900 Unsplash posts. The 100 original
+NSFW/violent fixtures are preserved separately in
+`seed/catalogs/moderation-posts-catalog.json` and are not consumed by regular
+post seeding or downloaded to public assets. Display captions equal `caption_en`;
+original URLs and source tags remain available for auditing.
+
+`category_keywords.json` specifies whole-word/phrase rules. Normalization ignores
+instagram, www, https, com, i, my and you. Default favi/lifestyle source tags and
+generated fallback captions are excluded as evidence. Priority tiers are:
+people_portrait/pets_animals; food_cafe/technology/sports_fitness; city_urban;
+water_sea/sky_night/plants_flowers/landscape; art_lifestyle. Within each tier,
+most matching keywords wins; ties follow the listed order. No evidence means
+other. Categories below 100 records and other have eval_eligible=false.
+Derived topic tags never become classifier evidence on subsequent runs.
+
+The acceptance gate requires 4,900 unique regular records, keyword match >=70%,
+eligible coverage >=60%, and at least six categories >=100 eligible records each.
+The approved taxonomy passes with 3,210 eligible (65.5102%), seven eligible
+categories and 100% rule consistency. There are 1,563 other records. Rule
+consistency is not independent visual correctness; see the quality report for
+visual review and runtime status.
+
+SeedConfig and privacy validators now expect 4,900 regular posts: 4,800 public
+and 100 follower-only. Catalog order maps to
+StableSeed.DeterministicGuid(seedKey, "post", zeroBasedCatalogPosition); retain
+catalog IDs and order when comparing evaluations to seeded posts. SeedPosts
+requires the complete catalog and local files, uses source captions without
+artificial benchmark hashtags, and never repeats records by modulo. SeedTags
+uses each mapped catalog record's topic tags without random additions. Other
+posts may have no topic tags. The old artificial two-tags/1,000-post benchmark
+quota is removed from seed validation; benchmark changes remain outside C03.
+
+Download to `Favi-BE/Favi-BE.API/wwwroot/seed-assets/posts/{catalog-id}.jpg` using
+8 workers, w=1080, JPEG, 25-second request timeout and three attempts. Verify
+image content with Pillow; write a temporary file then rename atomically.
+Existing valid images are reused. Failures log IDs/error types, without secrets,
+and do not stop remaining downloads. Any missing/invalid image blocks reseeding.
+Images, Python caches and .docker-local are excluded in Git's worktree-aware
+info/exclude. The existing read-only Compose mount and NGINX alias serve
+/seed-assets/ directly; no gateway or Compose change is needed.
+
+Local preparation (use an installed Python or uv run --with pillow --no-project):
+
+```powershell
+python scripts/seed_images/relabel_posts_catalog.py
+python scripts/seed_images/validate_posts_catalog.py --self-test
+uv run --with pillow --no-project python scripts/seed_images/download_catalog_images.py
+uv run --with pillow --no-project python scripts/seed_images/validate_posts_catalog.py --require-local-assets
+```
+
+Only after all local images pass and
+`C:\Users\tpq\Favi-BE\handover\logs\C02.final.md` exists may the shared stack be
+reset. Check that marker every 60 seconds for no more than 90 minutes; on timeout,
+stop without resetting. Do not start FE. Reset destroys the local stack volumes:
+
+```powershell
+$env:DOCKER_CONFIG = "$PWD\.docker-local"
+$compose = "C:\Program Files\Rancher Desktop\resources\resources\win32\docker-cli-plugins\docker-compose.exe"
+& $compose config --quiet
+& $compose down -v --timeout 30
+& $compose up -d --build --wait --wait-timeout 2400
+& $compose exec -T gateway nginx -t
+```
+
+Use bounded process timeouts for Compose invocations. Verify the Mandatory
+Validation Gate, database counts, every regular image via gateway HTTP 200 plus
+image decoding, and Qdrant posts_demo points against the new seed manifest.
+Qdrant presence alone does not prove genuine-image embeddings; the Vector API
+color fallback is explicitly outside this task (C10). Do not claim runtime
+success until these checks finish.
+
+C03 execution status (2026-12-12): catalog/self-tests passed, Compose config
+passed and API build passed (0 errors, 22 existing warnings). Download was
+stopped at the approved blocker: post_00087 returns HTTP 404 from Unsplash after
+three attempts and a separate retry. The local image gate verifies 2,374 valid
+images and 2,526 missing/invalid images. Remaining downloads were cancelled;
+no source replacement or threshold reduction was attempted. No volume reset,
+reseed, gateway HTTP check or Qdrant check ran. C02.final.md was absent at the
+last check; the 90-minute coordination wait was not entered because asset
+completeness had already failed. The fixed visual sample includes that missing
+image, so the complete independent visual review remains for M0. C03 is not
+complete; a source-image decision is required before resuming downloads/reseed.

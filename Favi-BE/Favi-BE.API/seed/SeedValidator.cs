@@ -177,12 +177,12 @@ public sealed class SeedValidator
         if (privatePosts > 0)
             throw new InvalidOperationException($"Seed validation failed: expected 0 private posts, but found {privatePosts}.");
 
-        if (postCount == 5000)
+        if (postCount == 4900)
         {
             var followersPosts = await scopedPosts.CountAsync(p => p.Privacy == PrivacyLevel.Followers, cancellationToken);
             var publicPosts = await scopedPosts.CountAsync(p => p.Privacy == PrivacyLevel.Public, cancellationToken);
-            if (publicPosts != 4900 || followersPosts != 100)
-                throw new InvalidOperationException($"Seed validation failed: expected 4900 public and 100 friend-only posts, but found {publicPosts} public and {followersPosts} friend-only.");
+            if (publicPosts != 4800 || followersPosts != 100)
+                throw new InvalidOperationException($"Seed validation failed: expected 4800 public and 100 friend-only posts, but found {publicPosts} public and {followersPosts} friend-only.");
         }
 
         // Allow text-only posts if any exist at runtime
@@ -387,11 +387,7 @@ public sealed class SeedValidator
         if (invalidPostTagFkExists)
             throw new InvalidOperationException("Seed validation failed: post-tag row has invalid foreign keys.");
 
-        var tagsWith1000Posts = await scopedPostTags
-            .GroupBy(pt => pt.TagId)
-            .CountAsync(g => g.Count() >= 1000, cancellationToken);
-        if (tagsWith1000Posts < 2)
-            throw new InvalidOperationException($"Seed validation failed: expected at least 2 tags with 1000+ posts, but found {tagsWith1000Posts}.");
+        // Topic tags follow source content; artificial benchmark quotas no longer apply.
 
         var scopedPosts = snapshot.PostIds.Count > 0
             ? db.Posts.Where(p => snapshot.PostIds.Contains(p.Id))

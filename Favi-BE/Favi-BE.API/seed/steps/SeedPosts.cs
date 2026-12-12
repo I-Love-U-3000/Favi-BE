@@ -26,12 +26,19 @@ public sealed class SeedPostsStep
         var targetPostCount = seedContext.Random.Next(SeedConfig.Posts.Min, SeedConfig.Posts.Max + 1);
         var catalog = TryLoadRealPostsCatalog();
         var hasCatalog = catalog != null && catalog.Count > 0;
+        if (!hasCatalog || catalog!.Count != targetPostCount ||
+            catalog.Select(item => item.Id).Distinct().Count() != targetPostCount || catalog.Any(item =>
+            item.IsNsfw || item.Category is "nsfw_trigger" or "violent_trigger" ||
+            item.LocalPath != $"/seed-assets/posts/{item.Id}.jpg" ||
+            string.IsNullOrWhiteSpace(item.CaptionEn) ||
+            !File.Exists(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "seed-assets", "posts", $"{item.Id}.jpg"))))
+            throw new InvalidOperationException("Regular post catalog or local assets are incomplete; run C03 catalog validation and download first.");
         var runImageSet = hasCatalog ? null : EnsureRunImageSet(seedContext);
 
         var posts = new List<Post>(targetPostCount);
         var medias = new List<PostMedia>(targetPostCount);
 
-        // All 5000 posts must have privacy level as public (4900) and friend-only (100)
+        // Keep 100 follower-only posts; moderation fixtures are not regular posts.
         const int friendOnlyCount = 100;
         var actualFriendOnly = Math.Min(friendOnlyCount, targetPostCount);
         var actualPublic = targetPostCount - actualFriendOnly;
@@ -91,10 +98,10 @@ public sealed class SeedPostsStep
 
             if (hasCatalog)
             {
-                var item = catalog![i % catalog.Count];
-                caption = !string.IsNullOrWhiteSpace(item.Caption) ? item.Caption : $"Seed post #{i + 1}";
+                var item = catalog![i];
+                caption = item.CaptionEn!;
                 isNsfw = item.IsNsfw;
-                mediaUrl = !string.IsNullOrWhiteSpace(item.Url) ? item.Url : item.LocalPath;
+                mediaUrl = item.LocalPath!;
                 location = item.Category;
             }
             else
@@ -105,11 +112,6 @@ public sealed class SeedPostsStep
                 location = null;
             }
 
-            // Ensure high-performance search queries return 1,000+ posts (2 distinct cases: #lifestyle and #favi)
-            if (i < 1250 && !caption.Contains("#lifestyle", StringComparison.OrdinalIgnoreCase))
-                caption += " #lifestyle";
-            if (i >= 500 && i < 1650 && !caption.Contains("#favi", StringComparison.OrdinalIgnoreCase))
-                caption += " #favi";
 
             var post = new Post
             {
@@ -227,8 +229,8 @@ public sealed class SeedPostsStep
 
         var followersCount = posts.Count(p => p.Privacy == PrivacyLevel.Followers);
         var publicCount = posts.Count(p => p.Privacy == PrivacyLevel.Public);
-        if (expectedCount == 5000 && (publicCount != 4900 || followersCount != 100))
-            throw new InvalidOperationException($"Validation failed: expected 4900 public and 100 friend-only posts, found {publicCount} public and {followersCount} friend-only.");
+        if (publicCount != expectedCount - 100 || followersCount != 100)
+            throw new InvalidOperationException("Validation failed: regular-post privacy counts mismatch.");
 
         var postIds = posts.Select(p => p.Id).ToHashSet();
         if (medias.Any(m => m.PostId is null || !postIds.Contains(m.PostId.Value)))
@@ -249,10 +251,6 @@ public sealed class SeedPostsStep
         if (heavyCreators < 2)
             throw new InvalidOperationException($"Validation failed: expected at least 2 heavy creators with 1000+ posts, but found {heavyCreators}.");
 
-        var lifestylePosts = posts.Count(p => p.Caption != null && p.Caption.Contains("#lifestyle", StringComparison.OrdinalIgnoreCase));
-        var faviPosts = posts.Count(p => p.Caption != null && p.Caption.Contains("#favi", StringComparison.OrdinalIgnoreCase));
-        if (lifestylePosts < 1000 || faviPosts < 1000)
-            throw new InvalidOperationException($"Validation failed: expected >= 1000 posts for #lifestyle ({lifestylePosts}) and #favi ({faviPosts}).");
     }
 
     private static List<string> EnsureRunImageSet(SeedContext seedContext)
@@ -338,7 +336,7 @@ public sealed class SeedPostsStep
         return filePath;
     }
 
-    private static List<CatalogPostItem>? TryLoadRealPostsCatalog()
+    internal static List<CatalogPostItem>? TryLoadRealPostsCatalog()
     {
         var candidates = new[]
         {
@@ -394,7 +392,7 @@ public sealed class SeedPostsStep
         if (string.IsNullOrEmpty(value))
             return string.Empty;
 
-        if (value.Contains(',') || value.Contains('"'))
+        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
             return $"\"{value.Replace("\"", "\"\"")}\"";
 
         return value;

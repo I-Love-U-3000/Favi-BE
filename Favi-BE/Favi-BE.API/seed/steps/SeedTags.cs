@@ -53,7 +53,6 @@ public sealed class SeedTagsStep
         {
             foreach (var tag in catalogTags.OrderBy(t => t))
             {
-                if (uniqueNames.Count >= targetTagCount) break;
                 if (!uniqueNames.Contains(tag, StringComparer.OrdinalIgnoreCase))
                     uniqueNames.Add(tag);
             }
@@ -68,7 +67,7 @@ public sealed class SeedTagsStep
                 uniqueNames.Add(name);
         }
 
-        return uniqueNames.Take(targetTagCount).Select(name => new Tag
+        return uniqueNames.Select(name => new Tag
         {
             Id = Guid.NewGuid(),
             Name = name
@@ -80,9 +79,25 @@ public sealed class SeedTagsStep
         var postTags = new List<PostTag>(posts.Count * 2);
         var tagWeights = BuildTagWeights(tags.Count);
         var tagLookup = tags.ToDictionary(t => t.Name.ToLowerInvariant(), t => t);
+        var catalog = SeedPostsStep.TryLoadRealPostsCatalog()
+            ?? throw new InvalidOperationException("Regular post catalog is required for tags.");
+        var catalogByPost = catalog.Select((item, index) => new
+        {
+            PostId = StableSeed.DeterministicGuid(seedContext.SeedKey, "post", index), Item = item
+        }).ToDictionary(entry => entry.PostId, entry => entry.Item);
 
         foreach (var post in posts)
         {
+            if (catalogByPost.TryGetValue(post.Id, out var item))
+            {
+                foreach (var name in item.Tags.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!tagLookup.TryGetValue(name.ToLowerInvariant(), out var tag))
+                        throw new InvalidOperationException($"Missing catalog tag: {name}");
+                    postTags.Add(new PostTag { PostId = post.Id, TagId = tag.Id });
+                }
+                continue;
+            }
             var tagCountForPost = seedContext.Random.Next(1, 4);
             var selected = new HashSet<Guid>();
 

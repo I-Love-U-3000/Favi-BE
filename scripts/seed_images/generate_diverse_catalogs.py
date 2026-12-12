@@ -2,7 +2,7 @@
 """
 Generate Diverse Catalogs from Unsplash-25k dataset.
 Produces:
-1. real-posts-catalog.json: exactly 5,000 posts with 5,000 unique images (max 1 post per image).
+1. real-posts-catalog.json: exactly 4,900 regular posts with 4,900 unique images (max 1 post per image).
 2. real-avatars-catalog.json: 2,500 unique avatar images (max 2 users per image for 5,000 users).
 3. real-covers-catalog.json: 2,500 unique panoramic cover images (max 2 users per image for 5,000 users).
 4. real-comments-catalog.json: 5,000 comments with 2,500 unique images for comments with media (max 2 comments per image).
@@ -14,6 +14,7 @@ import os
 import glob
 import json
 import pandas as pd
+from relabel_posts_catalog import CATALOG, relabel
 
 def build_catalogs():
     cache_pattern = os.path.expanduser(r"~\.cache\huggingface\hub\datasets--1aurent--unsplash-lite\snapshots\*\data\train-*.parquet")
@@ -28,73 +29,10 @@ def build_catalogs():
     print(f"Loaded {total_photos} total photos.")
 
     # Target directory
-    catalog_dir = r"C:\Users\MINH QUANG\Favi\Favi-BE\Favi-BE\Favi-BE.API\seed\catalogs"
+    catalog_dir = str(CATALOG.parent)
     os.makedirs(catalog_dir, exist_ok=True)
 
-    # Categories for posts
-    categories = [
-        "travel_nature", "food_cafe", "city_urban", "tech_workspace",
-        "pets_animals", "sports_fitness", "art_lifestyle"
-    ]
     
-    cat_captions_vi = {
-        "travel_nature": [
-            "Bình minh trên biển xanh cát trắng nắng vàng tuyệt đẹp 🌅🏖️",
-            "Trekking rừng thông Đà Lạt không khí se lạnh trong lành 🌲🏕️",
-            "Đỉnh núi phủ mây trắng hùng vĩ nhìn từ trên cao 🏔️",
-            "Hoàng hôn đỏ rực buông xuống mặt hồ phẳng lặng 🌇🛶",
-            "Dòng thác nước trong vắt cuồn cuộn giữa rừng già 💧🌿",
-            "Thung lũng ruộng bậc thang mùa lúa chín vàng óng 🌾✨"
-        ],
-        "food_cafe": [
-            "Ly cà phê latte vẽ hình lá tinh tế tại quán quen ☕",
-            "Pizza nướng củi phô mai tan chảy béo ngậy 🍕",
-            "Tô phở bò gia truyền thơm lừng hành ngò 🍜",
-            "Bữa sáng healthy với bánh mì sourdough bơ nghiền và trứng chần 🥑🍳",
-            "Sushi cá hồi tươi ngon chuẩn vị Nhật Bản 🍣",
-            "Bánh sừng bò croissant bơ Pháp giòn rụm 🥐",
-            "Ly cocktail mùa hè mát lạnh hương cam chanh 🍹"
-        ],
-        "city_urban": [
-            "Ánh đèn rực rỡ của thành phố khi màn đêm buông xuống 🏙️✨",
-            "Góc phố cổ kính trầm mặc trong một chiều mưa thu 🌧️🏛️",
-            "Cầu dây văng hiện đại vươn mình qua dòng sông lớn 🌉",
-            "Nhịp sống hối hả nơi đại lộ trung tâm thành phố 🚏🚶",
-            "Kiến trúc tối giản góc phố chiều hoàng hôn 🌆"
-        ],
-        "tech_workspace": [
-            "Góc làm việc tối giản với bàn gỗ và màn hình công thái học 💻🎧",
-            "Đêm muộn fix bug, cà phê và code là bạn đồng hành 👨‍💻🌙",
-            "Thiết bị công nghệ thế hệ mới hiệu năng vượt trội 📱⚡",
-            "Học kiến trúc hệ thống phân tán và modular monolith 📚🔧",
-            "Setup góc bàn làm việc aesthetic tràn đầy cảm hứng sáng tạo 🖥️🪴"
-        ],
-        "pets_animals": [
-            "Chú cún Golden Retriever tinh nghịch đón chủ về nhà 🐕🐾",
-            "Bé mèo mướp nằm sưởi nắng bên bậu cửa sổ lười biếng 🐈☀️",
-            "Đôi mắt long lanh của chú mèo con mới thức dậy 🐾✨",
-            "Cún cưng chạy nhảy tung tăng trên bãi cỏ công viên 🐶🎾",
-            "Khoảnh khắc đáng yêu của chú mèo béo ngủ gật 💤🐱"
-        ],
-        "sports_fitness": [
-            "Chinh phục giới hạn bản thân trong buổi tập gym hôm nay 💪🏋️",
-            "Chạy bộ buổi sáng ven hồ đón luồng gió sớm trong lành 🏃‍♂️🌅",
-            "Buổi tập yoga tĩnh tâm tái tạo nguồn năng lượng tích cực 🧘‍♀️✨",
-            "Đạp xe cuối tuần khám phá những cung đường ngoại ô 🚴‍♂️🍃"
-        ],
-        "art_lifestyle": [
-            "Không gian nghệ thuật triển lãm đầy màu sắc đương đại 🎨🖼️",
-            "Một góc đọc sách yên bình bên ly trà hoa cúc 📖☕",
-            "Góc ban công ngập tràn cây xanh và ánh nắng sớm 🌿🪴",
-            "Khoảnh khắc thảnh thơi tận hưởng trọn vẹn ngày cuối tuần 🍃✨"
-        ],
-        "nsfw_trigger": [
-            "Tắm nắng mùa hè trên bờ cát vàng rực rỡ ☀️🌊 #beach #summer",
-            "Buổi tập thể hình chuyên nghiệp trên sân khấu cơ bắp 💪🏆",
-            "Khoảnh khắc nghệ thuật chân dung gợi cảm bên bãi biển 🏖️👙"
-        ]
-    }
-
     # Extract clean Unsplash photo records
     photos = []
     for i in range(total_photos):
@@ -128,30 +66,22 @@ def build_catalogs():
     # 12500..13749 (1250): Stories
     # 13750..13999 (250): Collections
     
-    posts_slice = photos[0:5000]
+    posts_slice = photos[0:4900]
     avatars_slice = photos[5000:7500]
     covers_slice = photos[7500:10000]
     comments_slice = photos[10000:12500]
     stories_slice = photos[12500:13750]
     collections_slice = photos[13750:14000]
 
-    # 1. GENERATE REAL-POSTS-CATALOG.JSON (5,000 posts, 5,000 unique URLs)
+    # 1. Generate regular posts using source captions and keyword labels.
     posts_catalog = []
     for i, p in enumerate(posts_slice):
         idx = i + 1
-        is_nsfw = (i % 50 == 0) # 2% calibrated NSFW triggers
-        if is_nsfw:
-            cat = "nsfw_trigger"
-            skin_ratio = 0.78
-        else:
-            cat = categories[i % len(categories)]
-            skin_ratio = 0.02
-            
-        captions = cat_captions_vi[cat]
-        base_vi = captions[i % len(captions)]
-        
-        caption_en = p['desc'] if p['desc'] else f"A stunning {cat.replace('_', ' ')} photograph"
-        caption = f"{base_vi} #{cat.split('_')[0]} #{cat.split('_')[-1]}"
+        is_nsfw = False
+        cat = "other"
+        skin_ratio = 0.02
+        caption_en = p['desc'] or ""
+        caption = caption_en
         
         url = f"{p['base_url']}?w=800&fit=crop&q=80"
         filename = f"{cat}/{cat}_post_{idx:05d}.jpg"
@@ -170,6 +100,7 @@ def build_catalogs():
             "skin_ratio": skin_ratio
         })
 
+    posts_catalog, _ = relabel(posts_catalog)
     posts_cat_path = os.path.join(catalog_dir, "real-posts-catalog.json")
     with open(posts_cat_path, "w", encoding="utf-8") as f:
         json.dump(posts_catalog, f, indent=2, ensure_ascii=False)
