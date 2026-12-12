@@ -117,6 +117,37 @@ Favi-BE bundles a comprehensive suite of k6 load scenarios in [`Favi-BE/Favi-BE.
 ## 5. Test Execution Guide
 
 ### 5.1 Prerequisites
+
+For local Windows/Rancher Desktop startup, use the direct `docker-compose.exe`
+binary with repository-local `DOCKER_CONFIG` as described in
+[README.md](../README.md#chạy-local). The base stack must have ten running services,
+with all configured Docker probes healthy before running k6. Check gateway
+`/health` and `/health/ready`, public `/api/posts/guest-feed?page=1&size=5`, Vector
+`/healthz` and `/depsz`, Qdrant `/collections`, `nginx -t`, and `pip check` using
+the README commands. A clean-volume run must also complete the main seed validation
+gate and show background vector-indexing progress; an existing database alone
+does not verify the cold-start migration path.
+
+#### C01 local verification (2026-12-12)
+
+The continued clean-database run completed Step 9 (Validation passed) and Step 10
+at 14:29:49 UTC before the API rebuild. The final API build/up attempt took
+104.9 seconds including dependency waiting, with the Vector image cached.
+Compose initially stopped because Vector probes timed out during background bulk
+indexing; after Vector recovered, `up -d favi-api-1 favi-api-2 gateway nginx-exporter`
+started the remaining containers. Bulk indexing can delay probes; inspect logs
+and collection progress and retry startup after recovery, without resetting data.
+This duration is not a full uncached build measurement. Volumes were preserved;
+the clean-volume path was not rerun after the advisory-lock timeout fix.
+
+Final checks: all ten services running, all seven configured probes healthy;
+gateway `/health`, `/health/ready`, guest feed (five records), Vector `/healthz`,
+`/depsz`, `/docs`, Qdrant `/collections`, Prometheus readiness and Grafana health
+returned HTTP 200. Collection `posts_demo` contained 300 points during verification,
+confirming background indexing progress. `nginx -t` and `pip check` passed; both
+rebuilt API startup logs contained no exception/error lines. Existing build warning
+NU1903 for `Microsoft.AspNetCore.SignalR.Common` 9.0.11 remains outside C01 scope.
+
 1. **Active Docker Cluster**:
    ```powershell
    docker-compose up -d

@@ -37,6 +37,7 @@ public static class StartupTasksExtensions
         await using (var lockCmd = connection.CreateCommand())
         {
             lockCmd.CommandText = "SELECT pg_advisory_lock(742189);";
+            lockCmd.CommandTimeout = 0;
             await lockCmd.ExecuteNonQueryAsync();
         }
         Console.WriteLine("[Startup] Acquired PostgreSQL advisory lock.");

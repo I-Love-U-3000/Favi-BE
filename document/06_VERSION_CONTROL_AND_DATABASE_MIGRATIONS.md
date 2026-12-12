@@ -49,6 +49,20 @@ dotnet ef migrations script --idempotent --output migration.sql --project Favi-B
 ```
 
 ### 2.3 Multi-Replica Startup Advisory Lock (Cluster Startup Coordination)
+
+The local Compose API readiness probe has a 30-minute start period because
+migration and the main seed pipeline run before the HTTP listener starts.
+Successful probes can mark the API healthy earlier; the start period only defers
+counting failed probes. Gateway startup waits for both replicas to become healthy.
+The advisory-lock command sets `CommandTimeout = 0` (unlimited wait), so the
+waiting replica does not fail after the default 30 seconds while another replica
+seeds. This applies only to lock acquisition; other database command timeouts and
+seed validation remain unchanged. The session lock is released in `finally` or
+when the database session ends. A stalled lock holder can therefore keep the
+waiting replica unready indefinitely; inspect seed progress before intervening.
+Vector indexing continues in the background after the main seed completes.
+See [local startup/reset commands](../README.md#chạy-local); `down -v` removes
+the current Compose project's database, vector, Redis and Grafana volumes.
 In Docker Compose environments comprising multiple API replicas (`favi-api-1`, `favi-api-2`), cold-starts or fresh deployments (`docker-compose down -v && docker-compose up -d`) trigger simultaneous invocations of `ApplyDatabaseMigrationsAndSeedAsync()`.
 
 To prevent race conditions, duplicate seed records, and foreign key deadlocks:

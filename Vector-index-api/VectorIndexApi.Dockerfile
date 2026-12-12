@@ -5,7 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends     git libglib
 WORKDIR /app
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir --upgrade pip &&     pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu       torch==2.4.1 torchvision==0.19.1 torchaudio==2.4.1 &&     pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+ && pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt \
+ && pip check
 
 COPY warmup.py /app/warmup.py
 RUN python /app/warmup.py

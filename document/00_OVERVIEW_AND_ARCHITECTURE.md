@@ -64,6 +64,19 @@ All services communicate over an internal virtual bridge network named `favi-net
 
 ## 4. Core Design Principles
 
+Local startup instructions are maintained in [README.md](../README.md#chạy-local).
+The base Compose file starts all ten services without the benchmark resource overlay.
+Readiness dependencies enforce Qdrant (`/readyz`) and Redis (`PING`) before Vector
+API (`/depsz`); each API replica waits for PostgreSQL, Redis and Vector API health.
+Gateway waits for both API replicas (`/health/ready`) and Vector API, then probes
+its own `/health` route. Prometheus, Grafana and nginx-exporter run without Docker
+healthchecks; their running state must be checked separately.
+
+The API runtime image includes curl for its readiness probe. The Vector image
+installs the matching CPU packages torch 2.4.1, torchvision 0.19.1 and torchaudio
+2.4.1 from the PyTorch CPU index, runs `pip check`, and warms the OpenCLIP model
+during build. The model cache is retained in the image for runtime startup.
+
 ### 4.1 Modular Monolith — Explicit Boundaries
 Instead of premature microservice decomposition—which introduces network latency overhead and distributed transaction complexity—Favi employs a **Modular Monolith**:
 - All modules run in a unified runtime process but are isolated into **independent projects (`.csproj`)**.
