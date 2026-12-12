@@ -19,6 +19,14 @@ public sealed class TasteProfile : Entity
         return profile;
     }
 
+    public static TasteProfile CreateWithCluster(Guid profileId, string source, float[] centroid, string label)
+    {
+        if (profileId == Guid.Empty) throw new ArgumentException("Profile ID is required.", nameof(profileId));
+        var profile = new TasteProfile { ProfileId = profileId };
+        profile._clusters.Add(new TasteCluster(source, centroid, label, 1));
+        return profile;
+    }
+
     public static TasteProfile CreateFromOnboarding(Guid profileId,
         IReadOnlyList<float[]> selectedEmbeddings, IReadOnlyList<float[]> globalCentroids)
     {
@@ -100,6 +108,18 @@ public sealed class TasteProfile : Entity
         var cluster = Find(id);
         if (cluster.Label == label) return;
         cluster.Rename(label);
+        Version++;
+    }
+
+    public void PatchCluster(Guid id, string? label, bool? locked)
+    {
+        if (label is not null) TasteCluster.ValidateLabel(label);
+        var cluster = Find(id);
+        var rename = label is not null && label != cluster.Label;
+        var toggle = locked.HasValue && locked.Value != cluster.Locked;
+        if (!rename && !toggle) return;
+        if (rename) cluster.Rename(label!);
+        if (toggle) cluster.SetLocked(locked!.Value);
         Version++;
     }
 

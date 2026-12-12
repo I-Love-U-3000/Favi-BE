@@ -4,7 +4,7 @@
 
 C11 triển khai aggregate, repository, EF mapping và migration. C12 triển khai
 grid, submit và status onboarding qua MediatR, adapter ContentDiscovery tại host,
-DI trong AddContentDiscoveryModule. Các API sửa gu và consumer Like dành cho task sau.
+DI trong AddContentDiscoveryModule. C15 triển khai API sửa gu; consumer Like thuộc C13.
 ContentDiscovery sở hữu TasteProfile, taste_profiles và taste_clusters. Domain
 không phụ thuộc EF/HTTP hoặc module khác. Host adapter dùng AppDbContext duy nhất,
 đăng ký ITasteProfileRepository trong AddContentDiscoveryModule.
@@ -97,7 +97,7 @@ Migrate. Rebuild/up -d riêng favi-api-1 và favi-api-2, giữ volumes và stack
 Rollback code qua git revert commit C11; hai bảng additive có thể giữ lại. Down
 migration xóa dữ liệu gu, chỉ chạy khi đã sao lưu và có yêu cầu riêng.
 
-## Hợp đồng HTTP (onboarding đã expose trong C12; API sửa gu dành cho task sau)
+## Hợp đồng HTTP (onboarding C12, API sửa gu C15)
 
 Tất cả route yêu cầu JWT; ProfileId lấy từ user đăng nhập, không nhận từ body.
 Các request thay đổi yêu cầu Idempotency-Key và đi qua IdempotencyMiddleware
@@ -111,6 +111,7 @@ type TasteSource = 'onboarding' | 'like' | 'image' | 'keyword';
 type TasteClusterDto = {
   id: string; centroid: number[]; weight: number; locked: boolean;
   label: string; source: TasteSource; updatedAt: string;
+  images?: {postId: string; mediaUrl: string}[]; // GET profile bổ sung tối đa 3 ảnh
 }; // centroid có đúng 512 phần tử finite, L2=1
 type TasteProfileDto = {
   profileId: string; clusters: TasteClusterDto[]; version: number;
@@ -120,7 +121,7 @@ type OnboardingGridDto = {
 }[]; // 24 bài riêng biệt, 3 bài/groupIndex từ 0 đến 7
 type OnboardingRequest = { postIds: string[] }; // 6–10 UUID riêng biệt từ grid
 type PatchClusterRequest = { label?: string; locked?: boolean }; // ít nhất một field
-type ImagesClusterRequest = { postIds: string[] }; // không rỗng, UUID riêng biệt
+type ImagesClusterRequest = { postIds: string[] }; // 1–10 UUID riêng biệt
 type KeywordClusterRequest = { text: string }; // không rỗng sau trim
 ```
 
@@ -141,8 +142,85 @@ ProfileDto luôn phản ánh aggregate đã lưu. Submit onboarding là yêu c�
 của user, thay toàn bộ cụm cũ (kể cả cụm khóa), không phải cập nhật tự động.
 Sai input: 400; thiếu JWT: 401; cluster không
 thuộc profile hiện tại: 404; version conflict/hết chỗ không gộp được: 409.
-Lỗi idempotency theo document/03. Giới hạn request từ ảnh/độ dài text và khả năng
-khởi tạo profile bằng API từ ảnh/keyword cần chốt ở task triển khai endpoint.
+Lỗi idempotency theo document/03. C15 cho phép khởi tạo profile bằng ảnh/keyword;
+text không trắng, tối đa 4096 ký tự trước trim, theo giới hạn vector service C10.
+
+## API sửa gu C15
+
+`TasteProfileController` chỉ gửi `TasteProfileQuery` / `EditTasteCommand` qua MediatR.
+`ITasteEditor` là port trong ContentDiscovery; `TasteEditor` là adapter host dùng
+AppDbContext duy nhất, đăng ký typed HttpClient trong ContentDiscoveryModuleExtensions.
+Không thay schema, không thêm migration, không thay key/model/category hay feed C14.
+
+- GET profile: repository AsNoTracking; chưa có profile trả profileId của JWT,
+  version=0, clusters=[]. Mỗi cluster bổ sung `images: {postId,mediaUrl}[]`.
+  Từng centroid tìm cosine k-NN bằng `/search/multi`, batch 1000, sắp score giảm
+  và postId tăng. Lọc quyền xem trước khi chọn ba bài gần nhất; không loại bài
+  đã like hay bài chính user vì đây là ảnh đại diện, không phải feed retrieval.
+  Batch tiếp theo loại các ID đã xét để bài ẩn không chiếm chỗ. Nếu toàn bộ
+  collection có ít hơn ba ảnh khả dụng thì trả số ảnh thực có. Giới hạn exclusion
+  của C10 là 10000: vượt giới hạn khi chưa đủ ba ảnh trả 503, không trả ảnh giả.
+  Không cache profile/representatives nên xóa cụm được phản ánh ngay lần GET sau.
+- Quyền ảnh cho GET/from-images: ảnh jpg/jpeg/png/webp/gif/avif; không archived,
+  soft-deleted hoặc NSFW; tác giả/viewer không bị ban còn hiệu lực. Chủ bài có
+  thể xem bài riêng; user khác cần quyền ở cả profile và post (Public, hoặc
+  Followers khi đang follow). Giữ URL `/seed-assets/` tương đối, không ghép host.
+- DELETE: chỉ tìm cụm trong profile của JWT, kể cả cụm khóa; cụm cuối trả 409
+  TASTE_LAST_CLUSTER. Chuẩn hóa weight phần còn lại, EF xóa orphan trong transaction.
+  Chỉ chấp nhận JSON hoặc request không Content-Type; form Content-Type bị từ chối
+  415 trước mutation để không lọt qua bypass form của middleware chung.
+- PATCH: ít nhất một trường khác null; label tối đa 40 ký tự .NET, cho phép rỗng;
+  locked là bool. Validate toàn bộ trước mutation. `PatchCluster` đổi cả hai trường
+  và chỉ tăng Version một lần; gửi lại cùng giá trị là no-op.
+  TasteInput action filter chạy trước auto-validation của ApiController để JSON,
+  UUID hoặc kiểu dữ liệu sai cũng trả envelope 400 INVALID_TASTE_INPUT.
+- From-images: 1–10 UUID không rỗng, không trùng; kiểm quyền theo batch DB rồi
+  gọi một `/embed/posts`, yêu cầu đủ vector. Trung bình các embedding L2 rồi
+  chuẩn hóa centroid; mean zero trả 400. Source=image, label rỗng.
+- From-keyword: trim text rồi gọi `/embed/text`, kiểm finite/nonzero/512 chiều,
+  chuẩn hóa L2. Source=keyword, label rỗng. Không lưu text gốc vào label hoặc log.
+- Hai route tạo: profile chưa có dùng `CreateWithCluster`, Version=1, weight=1.
+  Profile có rồi dùng AddCluster và chuẩn hóa weight (weight thô mới 0.05).
+  Adapter kiểm tra đủ 5 cụm **trước** gọi vector/mutation, trả 409 TASTE_PROFILE_FULL;
+  không gọi nhánh merge của AddCluster. Quy tắc merge tự động Like giữ theo K2.
+- Mutation đi qua IdempotencyMiddleware và TransactionBehavior hiện có. Save và
+  commit concurrency lỗi trả 409 CONCURRENCY_CONFLICT (kể cả insert PK đua nhau),
+  không retry mù hoặc dùng lại graph đã lỗi. Feed C14 đọc profile mỗi request nên
+  không cần invalidation cache khi user xóa/đổi tên cụm.
+
+Lỗi C15 tuân envelope document/08: `{statusCode,code,message}`. Input sai hoặc ảnh
+không khả dụng/thiếu embedding: 400 INVALID_TASTE_INPUT; cụm không thuộc user hoặc
+không có: 404 TASTE_CLUSTER_NOT_FOUND; cụm cuối: 409 TASTE_LAST_CLUSTER; đầy profile:
+409 TASTE_PROFILE_FULL; ghi đồng thời: 409 CONCURRENCY_CONFLICT; vector HTTP lỗi hoặc
+timeout: 503 TASTE_UNAVAILABLE. JWT và Idempotency-Key theo middleware chung.
+
+Kiểm tra C15: `TasteEditorTests` chạy controller qua MediatR, repository EF InMemory,
+vector HTTP giả lập, representative có bài ẩn đứng đầu, centroid mean/L2, khởi tạo,
+CRUD/ownership, combined PATCH, locked Like no-op, full profile không merge, orphan
+delete và validation. `SmokeTasteEditor.ps1` gọi gateway :5000 với tài khoản test
+mới; kiểm năm endpoint, lỗi chính, replay, 3 ảnh đại diện, khóa rồi Like và xóa cụm
+đang có reason taste trước khi gọi lại feed C14 để kiểm không có reason của cụm đã xóa.
+Script chờ inbox/outbox xác nhận consumer
+Like đã Processed (tối đa 45 giây, SQL timeout 10 giây/process 20 giây), sau đó mới
+so centroid/Version. Kiểm thêm form DELETE bị từ chối trước mutation.
+Script không in password/JWT. Để stack chạy sau kiểm tra.
+Nếu tái dùng build stage đã có bin/obj rồi COPY source cập nhật, timestamp source
+có thể cũ hơn DLL khiến publish incremental giữ binary cũ. Khi kiểm C15 trên stage
+này, force build API bằng `dotnet build --no-incremental` trước publish `--no-build`;
+so checksum DLL chạy trong container để xác nhận binary mới. Context tạm tại
+`.docker-local` chỉ chứa source/catalog, loại bin/obj và media đã bind-mount;
+không commit context, override Compose hoặc Dockerfile kiểm thử.
+Rollback C15: revert riêng commit C15; không có schema hoặc migration cần rollback.
+
+Kiểm chứng C15 ngày 13/12/2026: 34 test Taste (gồm 3 TasteEditorTests) và 67
+architecture tests pass. Smoke qua gateway :5000 pass đủ năm endpoint, các lỗi
+chính, missing key ở cả bốn mutation, replay, ba ảnh đại diện, form DELETE 415,
+combined PATCH tăng Version một lần, Like có inbox Processed và centroid/Version
+cụm khóa không đổi, xóa cụm đang có taste reason rồi feed không còn reason đó.
+Hai replica healthy, dùng image cùng source C15 + commit C13 đã chốt. Khi chạy
+smoke phải bật TasteFeed__Enabled=true trên cả hai replica qua override local;
+Compose gốc có thể khôi phục cấu hình feed tắt khi recreate mà không kèm override.
+Kết thúc giữ stack và cờ taste feed chạy; không kiểm tải lớn hoặc dọn dữ liệu smoke.
 
 ## Onboarding C12: thuật toán, cache và luồng dữ liệu
 
