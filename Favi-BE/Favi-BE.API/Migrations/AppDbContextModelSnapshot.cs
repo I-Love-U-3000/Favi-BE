@@ -936,6 +936,78 @@ namespace Favi_BE.Migrations
                     b.ToTable("ProfileInterests", (string)null);
                 });
 
+            modelBuilder.Entity("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteCluster", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.PrimitiveCollection<float[]>("Centroid")
+                        .IsRequired()
+                        .HasColumnType("real[]")
+                        .HasColumnName("centroid");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("label");
+
+                    b.Property<bool>("Locked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("locked");
+
+                    b.Property<Guid>("ProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("profile_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("source");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<double>("Weight")
+                        .HasColumnType("double precision")
+                        .HasColumnName("weight");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProfileId");
+
+                    b.ToTable("taste_clusters", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_taste_clusters_centroid", "array_ndims(centroid) = 1 AND cardinality(centroid) = 512");
+
+                            t.HasCheckConstraint("CK_taste_clusters_source", "source IN ('onboarding', 'like', 'image', 'keyword')");
+
+                            t.HasCheckConstraint("CK_taste_clusters_weight", "weight >= 0 AND weight <= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile", b =>
+                {
+                    b.Property<Guid>("ProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("profile_id");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("ProfileId");
+
+                    b.ToTable("taste_profiles", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_taste_profiles_version", "\"version\" >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Favi_BE.API.Models.Entities.JoinTables.MessageRead", b =>
                 {
                     b.HasOne("Favi_BE.API.Models.Entities.Message", "Message")
@@ -1323,6 +1395,24 @@ namespace Favi_BE.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteCluster", b =>
+                {
+                    b.HasOne("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile", null)
+                        .WithMany("Clusters")
+                        .HasForeignKey("ProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile", b =>
+                {
+                    b.HasOne("Favi_BE.Models.Entities.Profile", null)
+                        .WithMany()
+                        .HasForeignKey("ProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Favi_BE.API.Models.Entities.Conversation", b =>
                 {
                     b.Navigation("Messages");
@@ -1409,6 +1499,11 @@ namespace Favi_BE.Migrations
             modelBuilder.Entity("Favi_BE.Models.Entities.Tag", b =>
                 {
                     b.Navigation("PostTags");
+                });
+
+            modelBuilder.Entity("Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile", b =>
+                {
+                    b.Navigation("Clusters");
                 });
 #pragma warning restore 612, 618
         }

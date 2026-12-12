@@ -12,6 +12,7 @@ public static class ContentDiscoveryModuleDiExtensions
         services.AddScoped<IContentDiscoveryQueryReader, ContentDiscoveryQueryReaderAdapter>();
         services.AddScoped<IColdStartQueryReader, ColdStartQueryReader>();
         services.AddScoped<IGraphCandidateSource, NoGraphCandidateSource>();
+        services.AddScoped<ITasteProfileRepository, TasteProfileRepository>();
 
 
 

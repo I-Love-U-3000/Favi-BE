@@ -35,12 +35,16 @@ namespace Favi_BE.Data
         public DbSet<Repost> Reposts { get; set; }
         public DbSet<EmailAccount> EmailAccounts { get; set; }
         public DbSet<Favi_BE.Modules.Auth.Domain.ProfileInterests> ProfileInterests { get; set; }
+        public DbSet<Favi_BE.Modules.ContentDiscovery.Domain.Taste.TasteProfile> TasteProfiles { get; set; }
         public DbSet<OutboxMessage> OutboxMessages { get; set; }
         public DbSet<InboxMessage> InboxMessages { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.ApplyConfiguration(new Favi_BE.API.Application.ContentDiscovery.TasteProfileConfiguration());
+            modelBuilder.ApplyConfiguration(new Favi_BE.API.Application.ContentDiscovery.TasteClusterConfiguration());
 
             modelBuilder.Entity<Favi_BE.Modules.Auth.Domain.ProfileInterests>(b =>
             {

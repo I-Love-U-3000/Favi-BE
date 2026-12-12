@@ -87,9 +87,10 @@ Provides shared foundational building blocks without encapsulating **business-sp
 ---
 
 ### 2.5 Module `Content Discovery` (`Favi-BE.Modules.ContentDiscovery`)
-- **Responsibilities (Read Only)**: Aggregating feeds (Personalized Feed & Guest Feed), article and post pagination (Cursor-based & Offset pagination), post details, collection overviews, keyword search, and Vector Search result integration.
-- **Aggregate Roots**: **None** (Pure Projection Context — contains no write paths or persistent aggregate states).
-- **Owned Data**: Does not directly own primary write tables; projects read models from `posts`, `post_media`, `post_tags`, `collections`, `reactions`, `comments`, and `follows` via read-only readers.
+- **Responsibilities**: Aggregating feeds, pagination, post details, collection overviews, search and Vector Search integration; owning user taste preferences (C11).
+- **Aggregate Roots**: `TasteProfile` with 1–5 `TasteCluster` entities. Its domain enforces normalized 512-d centroids, weights summing to one, and locked-cluster protection.
+- **Owned Data**: `taste_profiles`, `taste_clusters`. Other content remains projected through read-only readers. Persistence uses the host AppDbContext adapter, not another module's DbContext.
+- **Taste specification**: [10_TASTE_PROFILE_AND_FEED.md](10_TASTE_PROFILE_AND_FEED.md). C11 implements domain/storage only; HTTP routes, Like consumer and taste ranker are contracts for later tasks.
 - **Published Events**: None.
 - **Consumed Events**: `PostCreatedEvent`, `PostUpdatedEvent`, `PostDeletedEvent` (used for cache invalidation).
 
