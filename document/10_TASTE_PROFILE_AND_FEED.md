@@ -249,3 +249,64 @@ round-trip, AsNoTracking, orphan delete và stale Version. Mặc định dùng I
 đặt C11_TEST_CONNECTION để chạy round-trip trên PostgreSQL đã migrate trong
 transaction rollback, timeout 30 giây; không in connection string. Toàn bộ
 ArchitectureTests/NetArchTest hiện có phải pass.
+
+## Phễu cá nhân hóa C14
+
+Hai route GET `/api/posts/feed` và `/api/posts/feed-with-reposts` sử dụng
+TasteFeedPipeline sau cờ `TasteFeed:Enabled`. Mặc định bật ở Development, tắt ở
+môi trường khác; cấu hình/env ghi đè (`TasteFeed__Enabled`). Khi tắt, gọi đúng
+reader cũ và bỏ trường reason khỏi JSON. OptionsMonitor hỗ trợ reload cấu hình;
+biến môi trường cần tạo lại replica. Không thêm endpoint mutation hoặc migration.
+
+Luồng khi bật:
+
+1. ITasteProfileRepository đọc hồ sơ AsNoTracking. Chưa có cụm: dùng luồng feed
+   hiện có (cold-start trước, fallback feed cũ cho user đã tương tác), bổ sung
+   reason explore và ghi impressions. Không tạo/sửa hồ sơ trong request feed.
+2. TasteCandidateSource gọi một `/search/multi`, chia quota 200 theo weight bằng
+   phần nguyên và phần dư lớn nhất. SocialCandidateSource lấy 100 bài mới của
+   người đang follow. ExplorationCandidateSource lấy 50 bài có tuổi <48 giờ
+   hoặc impressions <50, đọc Redis theo batch 256, quét tiếp nếu batch chưa đủ.
+   Các source đọc DB tuần tự vì dùng chung scoped AppDbContext.
+3. CandidateFilter loại trùng ID, bài chính user, Like/Love của user, NSFW,
+   archived, soft-delete, tác giả/viewer bị ban còn hiệu lực; bài Followers chỉ
+   được đọc khi viewer follow tác giả, Private bị loại. Adapter host truy vấn
+   AppDbContext duy nhất, module không tham chiếu DbContext/module khác.
+4. Batch `/embed/posts` lấy embedding; thiếu vector có taste/similarity bằng 0,
+   vẫn giữ tín hiệu social/recency/UCB. FeedScorer dùng công thức K2;
+   recency=exp(-max(0,ageHours)/RecentHours), social=1 khi thuộc social source.
+   UCB dùng ln(max(1,N))/(max(0,n_i)+1), nên N=0 hoặc n_i=0 luôn hữu hạn.
+   taste=max(cosine(post,cluster)*cluster.Weight). Không dùng category.
+5. MmrReranker chọn greedy lambda*score-(1-lambda)*max cosine với bài đã chọn.
+   Cache max similarity giúp chi phí O(C²*d), với C số ứng viên và d=512.
+   Mỗi trang dành 2 slot exploration khi đủ ứng viên; nếu thiếu, trả số có sẵn.
+   Lambda=1 giữ thứ tự score khi không áp quota. Sắp toàn pool rồi mới phân trang;
+   impressions thay đổi có thể đổi thứ tự giữa các request, không có cursor snapshot.
+6. Hydrate batch trang đã chọn, kiểm lại quyền qua reader hiện có. ReasonBuilder
+   ưu tiên explore, social, taste (kèm clusterId/clusterLabel), rồi new. Route feed
+   trả reason trên PostResponse; feed-with-reposts trả thêm reason trên FeedItemDto.
+   Khi bật và có gu, phễu trả các bài Post; nhánh tắt giữ cả repost của feed cũ.
+7. FeedImpressions dùng Lua Redis tăng hash `feed:impr` theo UUID string và key
+   `feed:impr:total` cùng một thao tác nguyên tử cho các bài thực sự trả trong trang.
+   GET lặp lại được tính là lượt hiển thị mới; không đếm candidate hoặc trang rỗng.
+   Stopwatch chỉ đo score+MMR, log cấu trúc `taste_feed_scoring_ms {ElapsedMs}`.
+
+Cấu hình `TasteFeed:*` trong appsettings: TasteCandidates=200, SocialCandidates=100,
+ExplorationCandidates=50, TasteWeight=0.6, RecencyWeight=0.2, SocialWeight=0.2,
+UcbCoefficient=0.1, Lambda=0.7, ExplorationSlots=2, RecentHours=48,
+LowImpressions=50. Request size mặc định hiện tại là 10; dùng `size=20` để lấy
+trang 20 bài. Trang cuối hoặc pool nhỏ có thể ít hơn size. Redis/vector lỗi được
+trả qua error pipeline hiện có; không giả lập vector hoặc trả feed taste sai.
+
+TasteFeedTests kiểm UCB N=0/n_i=0, trọng số, Lambda=1, diversity khi lambda nhỏ,
+quota 2 slot trên nhiều trang, thiếu exploration và không trùng ID.
+Rollback: revert commit C14 hoặc tắt TasteFeed:Enabled; không có schema cần revert.
+
+Kiểm chứng C14 ngày 13/12/2026: 42 unit tests và 67 architecture tests pass.
+Smoke qua gateway :5000 dùng tài khoản local và TasteProfile fixture tạo qua
+aggregate (độc lập grid C12): cold-start 20 reason explore; có gu 20 reason,
+đúng 2 exploration và không trùng; cả hai route tăng tổng impressions đúng 20.
+TasteFeed__Enabled=false trên hai replica trả payload cũ không có reason và
+không ghi taste impressions; phục hồi true và giữ hai replica healthy.
+Log taste_feed_scoring_ms được kiểm sau request. Không kiểm tải lớn; quét catalog
+exploration có chi phí tuyến tính khi phải tìm bài cũ ít lượt hiển thị.

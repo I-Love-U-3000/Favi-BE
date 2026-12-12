@@ -16,12 +16,14 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     private readonly IUnitOfWork _uow;
     private readonly IPrivacyGuard _privacy;
     private readonly IColdStartQueryReader _coldStart;
+    private readonly TasteFeedPipeline _tasteFeed;
 
-    public ContentDiscoveryQueryReaderAdapter(IUnitOfWork uow, IPrivacyGuard privacy, IColdStartQueryReader coldStart)
+    public ContentDiscoveryQueryReaderAdapter(IUnitOfWork uow, IPrivacyGuard privacy, IColdStartQueryReader coldStart, TasteFeedPipeline tasteFeed)
     {
         _uow = uow;
         _privacy = privacy;
         _coldStart = coldStart;
+        _tasteFeed = tasteFeed;
     }
 
     // ── Post ─────────────────────────────────────────────────────────────
@@ -81,6 +83,15 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetNewsFeedAsync(
+        Guid userId, int page, int pageSize, CancellationToken ct = default)
+    {
+        var taste = await _tasteFeed.GetAsync(userId, page, pageSize,
+            () => GetLegacyNewsFeedAsync(userId, page, pageSize, ct),
+            ids => GetPostsByIdsAsync(ids, userId, ct), ct);
+        return taste ?? await GetLegacyNewsFeedAsync(userId, page, pageSize, ct);
+    }
+
+    private async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetLegacyNewsFeedAsync(
         Guid userId, int page, int pageSize, CancellationToken ct = default)
     {
         var cold = await GetColdStartFeedAsync(userId, page, pageSize, ct);
@@ -377,6 +388,18 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     // ── Feed with reposts ────────────────────────────────────────────────
 
     public async Task<(IReadOnlyList<FeedItemReadModel> Items, int TotalCount)> GetFeedWithRepostsAsync(
+        Guid userId, int page, int pageSize, CancellationToken ct = default)
+    {
+        var taste = await _tasteFeed.GetAsync(userId, page, pageSize,
+            () => GetLegacyNewsFeedAsync(userId, page, pageSize, ct),
+            ids => GetPostsByIdsAsync(ids, userId, ct), ct);
+        if (taste.HasValue)
+            return (taste.Value.Items.Select(p => new FeedItemReadModel(FeedItemKind.Post, p, null, p.CreatedAt)).ToList(),
+                taste.Value.TotalCount);
+        return await GetLegacyFeedWithRepostsAsync(userId, page, pageSize, ct);
+    }
+
+    private async Task<(IReadOnlyList<FeedItemReadModel> Items, int TotalCount)> GetLegacyFeedWithRepostsAsync(
         Guid userId, int page, int pageSize, CancellationToken ct = default)
     {
         var cold = await GetColdStartFeedAsync(userId, page, pageSize, ct);

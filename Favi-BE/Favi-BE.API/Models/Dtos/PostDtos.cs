@@ -12,7 +12,9 @@ namespace Favi_BE.Models.Dtos
         FeedItemType Type,
         PostResponse? Post,
         RepostResponse? Repost,
-        DateTime CreatedAt  // For sorting
+        DateTime CreatedAt,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Favi_BE.Modules.ContentDiscovery.Application.Feed.FeedReason? Reason = null
     );
 
     public record CreatePostRequest(
@@ -62,7 +64,9 @@ namespace Favi_BE.Models.Dtos
         int Version = 1,
         string? AuthorUsername = null,
         string? AuthorDisplayName = null,
-        string? AuthorAvatarUrl = null
+        string? AuthorAvatarUrl = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Favi_BE.Modules.ContentDiscovery.Application.Feed.FeedReason? Reason = null
     );
 
     public record PostMediaResponse(

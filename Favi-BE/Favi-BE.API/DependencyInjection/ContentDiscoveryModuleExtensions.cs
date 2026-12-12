@@ -19,6 +19,28 @@ public static class ContentDiscoveryModuleDiExtensions
 
 
 
+        services.AddOptions<Favi_BE.Modules.ContentDiscovery.Application.Feed.TasteFeedOptions>()
+            .Configure<IHostEnvironment>((o, env) => o.Enabled = env.IsDevelopment())
+            .BindConfiguration("TasteFeed")
+            .Validate(o => o.TasteCandidates > 0 && o.TasteCandidates <= 1000 && o.SocialCandidates > 0 &&
+                o.SocialCandidates <= 1000 && o.ExplorationCandidates > 0 && o.ExplorationCandidates <= 1000 &&
+                o.TasteCandidates + o.SocialCandidates + o.ExplorationCandidates <= 1000 &&
+                double.IsFinite(o.RecentHours) && o.RecentHours > 0 && o.LowImpressions > 0 &&
+                o.Lambda >= 0 && o.Lambda <= 1 && o.ExplorationSlots >= 0 &&
+                double.IsFinite(o.TasteWeight) && o.TasteWeight >= 0 && double.IsFinite(o.RecencyWeight) &&
+                o.RecencyWeight >= 0 && double.IsFinite(o.SocialWeight) && o.SocialWeight >= 0 &&
+                double.IsFinite(o.UcbCoefficient) && o.UcbCoefficient >= 0, "Invalid TasteFeed settings");
+        services.AddHttpClient<TasteCandidateSource>((sp, client) =>
+        {
+            var config = sp.GetRequiredService<IConfiguration>();
+            client.BaseAddress = new Uri(config["VectorIndex:BaseUrl"] ?? "http://vector-index-api:8080");
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
+        services.AddScoped<SocialCandidateSource>();
+        services.AddScoped<ExplorationCandidateSource>();
+        services.AddScoped<CandidateFilter>();
+        services.AddScoped<FeedImpressions>();
+        services.AddScoped<TasteFeedPipeline>();
         return services;
     }
 }

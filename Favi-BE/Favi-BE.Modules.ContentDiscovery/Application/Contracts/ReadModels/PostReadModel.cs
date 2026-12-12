@@ -15,4 +15,7 @@ public sealed record PostReadModel(
     int Version = 1,
     string? AuthorUsername = null,
     string? AuthorDisplayName = null,
-    string? AuthorAvatarUrl = null);
+    string? AuthorAvatarUrl = null)
+{
+    public Favi_BE.Modules.ContentDiscovery.Application.Feed.FeedReason? Reason { get; init; }
+}

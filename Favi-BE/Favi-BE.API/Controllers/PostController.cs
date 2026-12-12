@@ -183,7 +183,7 @@ namespace Favi_BE.Controllers
                 if (item.Kind == FeedItemKind.Post && item.Post is not null)
                 {
                     var reactions = reactionsMap.GetValueOrDefault(item.Post.Id, EmptyReactions);
-                    dtos.Add(new FeedItemDto(FeedItemType.Post, MapToPostResponse(item.Post, reactions), null, item.CreatedAt));
+                    dtos.Add(new FeedItemDto(FeedItemType.Post, MapToPostResponse(item.Post, reactions), null, item.CreatedAt, item.Post.Reason));
                 }
                 else if (item.Kind == FeedItemKind.Repost && item.Repost is not null)
                 {
@@ -726,7 +726,7 @@ namespace Favi_BE.Controllers
                 post.Version,
                 post.AuthorUsername,
                 post.AuthorDisplayName,
-                post.AuthorAvatarUrl);
+                post.AuthorAvatarUrl, post.Reason);
         }
 
         private static RepostResponse MapToRepostResponse(
