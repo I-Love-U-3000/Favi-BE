@@ -177,12 +177,13 @@ public sealed class SeedValidator
         if (privatePosts > 0)
             throw new InvalidOperationException($"Seed validation failed: expected 0 private posts, but found {privatePosts}.");
 
-        if (postCount == 4900)
+        if (postCount == SeedConfig.Posts.Min)
         {
             var followersPosts = await scopedPosts.CountAsync(p => p.Privacy == PrivacyLevel.Followers, cancellationToken);
             var publicPosts = await scopedPosts.CountAsync(p => p.Privacy == PrivacyLevel.Public, cancellationToken);
-            if (publicPosts != 4800 || followersPosts != 100)
-                throw new InvalidOperationException($"Seed validation failed: expected 4800 public and 100 friend-only posts, but found {publicPosts} public and {followersPosts} friend-only.");
+            var expectedPublic = SeedConfig.Posts.Min - 100;
+            if (publicPosts != expectedPublic || followersPosts != 100)
+                throw new InvalidOperationException($"Seed validation failed: expected {expectedPublic} public and 100 friend-only posts, but found {publicPosts} public and {followersPosts} friend-only.");
         }
 
         // Allow text-only posts if any exist at runtime

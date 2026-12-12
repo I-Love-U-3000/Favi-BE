@@ -2937,43 +2937,6 @@
     }
   },
   {
-    "id": "post_00087",
-    "index": 87,
-    "category": "city_urban",
-    "filename": "posts/post_00087.jpg",
-    "url": "https://images.unsplash.com/photo-1470567391542-83b5ed63ea5b?w=800&fit=crop&q=80",
-    "local_path": "/seed-assets/posts/post_00087.jpg",
-    "caption": "Eiffel Tower at night",
-    "caption_en": "Eiffel Tower at night",
-    "tags": [
-      "city"
-    ],
-    "is_nsfw": false,
-    "skin_ratio": 0.02,
-    "source_tags": [
-      "favi",
-      "lifestyle"
-    ],
-    "eval_eligible": true,
-    "label_evidence": {
-      "water_sea": [],
-      "sky_night": [
-        "night"
-      ],
-      "plants_flowers": [],
-      "landscape": [],
-      "people_portrait": [],
-      "pets_animals": [],
-      "city_urban": [
-        "tower"
-      ],
-      "food_cafe": [],
-      "technology": [],
-      "sports_fitness": [],
-      "art_lifestyle": []
-    }
-  },
-  {
     "id": "post_00088",
     "index": 88,
     "category": "water_sea",

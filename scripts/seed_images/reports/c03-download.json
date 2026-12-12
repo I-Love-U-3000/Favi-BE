@@ -1,15 +1,11 @@
 {
-    "status":  "stopped",
-    "total":  4900,
-    "valid_local_assets":  2374,
-    "missing_or_invalid":  2526,
-    "confirmed_failures":  [
-                               {
-                                   "error":  "HTTPError",
-                                   "http_status":  404,
-                                   "id":  "post_00087"
-                               }
-                           ],
-    "remaining_not_completed":  2525,
-    "reseed":  "not run"
+  "total": 4900,
+  "successful": 4899,
+  "failures": [
+    {
+      "id": "post_00087",
+      "error": "HTTPError",
+      "http_status": 404
+    }
+  ]
 }

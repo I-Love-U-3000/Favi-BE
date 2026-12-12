@@ -1,0 +1,500 @@
+{
+  "status": "performed",
+  "reviewer": "Codex visual inspection of local contact sheets",
+  "selection": "First five catalog-order records per non-other category; 55 images; not random or statistically representative.",
+  "criterion": "Category must describe a clearly visible substantial subject; incidental tiny subjects or caption-only device references are insufficient.",
+  "correct": 43,
+  "total": 55,
+  "correctness_rate": 0.7818181818181819,
+  "eligible_correct": 30,
+  "eligible_total": 35,
+  "eligible_correctness_rate": 0.8571428571428571,
+  "categories": {
+    "art_lifestyle": {
+      "correct": 5,
+      "total": 5
+    },
+    "city_urban": {
+      "correct": 3,
+      "total": 5
+    },
+    "food_cafe": {
+      "correct": 4,
+      "total": 5
+    },
+    "landscape": {
+      "correct": 5,
+      "total": 5
+    },
+    "people_portrait": {
+      "correct": 4,
+      "total": 5
+    },
+    "pets_animals": {
+      "correct": 4,
+      "total": 5
+    },
+    "plants_flowers": {
+      "correct": 5,
+      "total": 5
+    },
+    "sky_night": {
+      "correct": 4,
+      "total": 5
+    },
+    "sports_fitness": {
+      "correct": 3,
+      "total": 5
+    },
+    "technology": {
+      "correct": 1,
+      "total": 5
+    },
+    "water_sea": {
+      "correct": 5,
+      "total": 5
+    }
+  },
+  "samples": [
+    {
+      "id": "post_00140",
+      "category": "art_lifestyle",
+      "caption_en": "fishs mural",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00161",
+      "category": "art_lifestyle",
+      "caption_en": "a close up of a red and blue abstract painting",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00608",
+      "category": "art_lifestyle",
+      "caption_en": "opened book beside flowers",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00704",
+      "category": "art_lifestyle",
+      "caption_en": "red painting photograph",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00712",
+      "category": "art_lifestyle",
+      "caption_en": "Books of the Bible with multi colored flowers and petals on white background",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00021",
+      "category": "city_urban",
+      "caption_en": "A sunny town on the river shore",
+      "correct": false,
+      "eval_eligible": true,
+      "review_note": "Lake/mountains dominate; distant settlement is incidental."
+    },
+    {
+      "id": "post_00027",
+      "category": "city_urban",
+      "caption_en": "monochrome tower with spire",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00033",
+      "category": "city_urban",
+      "caption_en": "low angle photo of gray concrete high-rise building",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00098",
+      "category": "city_urban",
+      "caption_en": "green vine plant on white concrete wall",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00108",
+      "category": "city_urban",
+      "caption_en": "Bad Goisern mountain town",
+      "correct": false,
+      "eval_eligible": true,
+      "review_note": "Mountain panorama; no clear urban subject."
+    },
+    {
+      "id": "post_00118",
+      "category": "food_cafe",
+      "caption_en": "three yellow pineapple fruits on white surface",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00318",
+      "category": "food_cafe",
+      "caption_en": "orange fruits under blue sky",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00628",
+      "category": "food_cafe",
+      "caption_en": "A coyote searches for food during a winter storm at  Yellowstone National Park.",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Fox in snow, not food."
+    },
+    {
+      "id": "post_00725",
+      "category": "food_cafe",
+      "caption_en": "sliced fruits",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00759",
+      "category": "food_cafe",
+      "caption_en": "Nature in a cup of coffee",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00006",
+      "category": "landscape",
+      "caption_en": "Hiker on snow covered mountains in Similaun",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00024",
+      "category": "landscape",
+      "caption_en": "pineapple and rocks",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00032",
+      "category": "landscape",
+      "caption_en": "Lone mountain in Scotland",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00039",
+      "category": "landscape",
+      "caption_en": "silhouette mountain range with golden time",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00066",
+      "category": "landscape",
+      "caption_en": "brown mountain with houses during daytime",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00011",
+      "category": "people_portrait",
+      "caption_en": "girl walking in field surrounded with tall and green trees",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00060",
+      "category": "people_portrait",
+      "caption_en": "Standing On The Shore",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00105",
+      "category": "people_portrait",
+      "caption_en": "four people sitting while watching sunset",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00110",
+      "category": "people_portrait",
+      "caption_en": "People enjoying summer beach",
+      "correct": false,
+      "eval_eligible": true,
+      "review_note": "Beach panorama; people are incidental, not the main subject."
+    },
+    {
+      "id": "post_00133",
+      "category": "people_portrait",
+      "caption_en": "unknown person sitting near body of water",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00002",
+      "category": "pets_animals",
+      "caption_en": "selective focus photography of black animal near body of water",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00018",
+      "category": "pets_animals",
+      "caption_en": "dog lying on couch",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00022",
+      "category": "pets_animals",
+      "caption_en": "Colorful bird on yellow flowers",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00038",
+      "category": "pets_animals",
+      "caption_en": "Bird in sea at sunset",
+      "correct": false,
+      "eval_eligible": true,
+      "review_note": "Sunset beach dominates; animal subject not clear."
+    },
+    {
+      "id": "post_00048",
+      "category": "pets_animals",
+      "caption_en": "Flock of birds flying",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00015",
+      "category": "plants_flowers",
+      "caption_en": "brown flower field",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00040",
+      "category": "plants_flowers",
+      "caption_en": "Frosty tree",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00047",
+      "category": "plants_flowers",
+      "caption_en": "Dew on a Plant",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00062",
+      "category": "plants_flowers",
+      "caption_en": "Forest edge in black and white",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00069",
+      "category": "plants_flowers",
+      "caption_en": "Brown forest footpath",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00009",
+      "category": "sky_night",
+      "caption_en": "trees and aurora rays",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00020",
+      "category": "sky_night",
+      "caption_en": "Tree on a starry sky",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00026",
+      "category": "sky_night",
+      "caption_en": "monochrome pier with sky",
+      "correct": false,
+      "eval_eligible": true,
+      "review_note": "Foggy pier dominates; no clear sky/night subject."
+    },
+    {
+      "id": "post_00042",
+      "category": "sky_night",
+      "caption_en": "Countryside sunset",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00044",
+      "category": "sky_night",
+      "caption_en": "Colorful Sunrise",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00046",
+      "category": "sports_fitness",
+      "caption_en": "primate climbing tree",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Sloth climbing tree, not human sports."
+    },
+    {
+      "id": "post_00553",
+      "category": "sports_fitness",
+      "caption_en": "person taking yoga during daytime",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00558",
+      "category": "sports_fitness",
+      "caption_en": "I made this picture on a cold and fogy morning in a German forrest. I wanted to stay in bed but i couldn,t resist the change to make some pictures from the fog . Whithout warm clothes i jumped on my bike and drove in to the forrest. After some driving around i found this spot with beautifull light. After an hour i came back home with frozen hands but it was worth it.",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Sunlight in forest, not sports."
+    },
+    {
+      "id": "post_00797",
+      "category": "sports_fitness",
+      "caption_en": "person surfing on sea waves during daytime",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00926",
+      "category": "sports_fitness",
+      "caption_en": "Sunset while climbing the east spur of Bietschhorn 3934m.",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00136",
+      "category": "technology",
+      "caption_en": "iPhone 11 advertisement",
+      "correct": true,
+      "eval_eligible": false,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00495",
+      "category": "technology",
+      "caption_en": "A night with he dark sky testing the limits of the camera.",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Night sky/trees, no visible technology."
+    },
+    {
+      "id": "post_00722",
+      "category": "technology",
+      "caption_en": "Got a Drone in early 2019, playing around my known scenarios.",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Aerial beach, no visible technology."
+    },
+    {
+      "id": "post_00783",
+      "category": "technology",
+      "caption_en": "Life on a Leaf - iPhone Wallpaper - Background",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Leaves, no visible technology."
+    },
+    {
+      "id": "post_00906",
+      "category": "technology",
+      "caption_en": "Fall break at the cottage some 60 km from Reykjavik. Took my camera out to capture the beautiful lights.",
+      "correct": false,
+      "eval_eligible": false,
+      "review_note": "Aurora/forest, no visible technology."
+    },
+    {
+      "id": "post_00003",
+      "category": "water_sea",
+      "caption_en": "Sunset reflection over river",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00005",
+      "category": "water_sea",
+      "caption_en": "landscape photography of snow covered mountain near body of water",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00007",
+      "category": "water_sea",
+      "caption_en": "Sunset over beach",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00010",
+      "category": "water_sea",
+      "caption_en": "mountain range near body of water under blue skies",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    },
+    {
+      "id": "post_00014",
+      "category": "water_sea",
+      "caption_en": "landscape photography of body of water",
+      "correct": true,
+      "eval_eligible": true,
+      "review_note": "Visible image subject is compatible with category."
+    }
+  ]
+}

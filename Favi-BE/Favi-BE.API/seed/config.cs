@@ -7,7 +7,7 @@ public static class SeedConfig
     public const string SeedKey = "favi_v1";
 
     public static readonly SeedCountRange Users = new(5000, 5000);
-    public static readonly SeedCountRange Posts = new(4900, 4900);
+    public static readonly SeedCountRange Posts = new(4899, 4899);
     public static readonly SeedCountRange Follows = new(200000, 350000);
     public static readonly SeedCountRange Reactions = new(240000, 260000);
     public static readonly SeedCountRange Comments = new(5000, 15000);

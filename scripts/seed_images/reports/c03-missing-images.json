@@ -1,0 +1,10 @@
+{
+  "reason": "Unsplash HTTP 404/410 after initial request and two retries",
+  "removed": [
+    {
+      "id": "post_00087",
+      "error": "HTTPError",
+      "http_status": 404
+    }
+  ]
+}

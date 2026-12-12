@@ -173,7 +173,11 @@ không bảo đảm pending image đã được kiểm duyệt hoặc violence �
 ## C03 seed catalog topic mapping
 
 Seed classification uses source Unsplash captions, not random category rotation.
-The 4,900 regular records exclude the separate moderation fixture catalog.
+The regular records exclude the separate moderation fixture catalog and any
+Unsplash images still returning HTTP 404/410 after two retries. The final count
+is recorded in SeedConfig and the C03 quality report (minimum 4,000). Eligibility
+is recalculated after removal; coverage must remain >=60% with at least six
+categories containing >=100 eligible posts each.
 Water/sea, sky/night and plants/flowers map to nature; landscape also maps to
 travel. Portraits map to lifestyle; city, food, technology, sports/fitness and
 art/lifestyle use matching topic codes. Animal tags remain animals for audit,

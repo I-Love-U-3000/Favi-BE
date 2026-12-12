@@ -14,7 +14,7 @@ ASSETS = ROOT / "Favi-BE/Favi-BE.API/wwwroot/seed-assets"
 
 def valid(data):
     with Image.open(BytesIO(data)) as image:
-        image.verify()
+        image.load()
 
 
 def download(item):
@@ -34,7 +34,7 @@ def download(item):
     destination.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(3):
         try:
-            with urlopen(Request(url, headers={"User-Agent": "FaviSeed/1.0"}), timeout=25) as response:
+            with urlopen(Request(url, headers={"User-Agent": "FaviSeed/1.0"}), timeout=20) as response:
                 data = response.read(20 * 1024 * 1024)
             valid(data)
             temporary = destination.with_suffix(".tmp")

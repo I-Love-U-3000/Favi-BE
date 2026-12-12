@@ -175,7 +175,12 @@ Prior to completing the seed routine, an automated integrity suite validates:
 
 ### 4.3 C03 source-based regular post catalog
 
-The regular catalog contains exactly 4,900 Unsplash posts. The 100 original
+The regular catalog starts with 4,900 Unsplash posts. After a completed download
+run, records returning HTTP 404/410 after the initial request and two retries
+are removed by `prune_missing_images.py`; IDs and reasons are recorded in
+`scripts/seed_images/reports/c03-missing-images.json`. Other download failures
+block pruning and reseeding. The retained catalog must contain at least 4,000
+posts; SeedConfig.Posts is updated to its exact count. The 100 original
 NSFW/violent fixtures are preserved separately in
 `seed/catalogs/moderation-posts-catalog.json` and are not consumed by regular
 post seeding or downloaded to public assets. Display captions equal `caption_en`;
@@ -190,15 +195,26 @@ most matching keywords wins; ties follow the listed order. No evidence means
 other. Categories below 100 records and other have eval_eligible=false.
 Derived topic tags never become classifier evidence on subsequent runs.
 
-The acceptance gate requires 4,900 unique regular records, keyword match >=70%,
+The acceptance gate requires unique regular records matching SeedConfig.Posts,
+at least 4,000 records, keyword match >=70%,
 eligible coverage >=60%, and at least six categories >=100 eligible records each.
-The approved taxonomy passes with 3,210 eligible (65.5102%), seven eligible
+After removing post_00087 (HTTP 404), 4,899 regular posts remain, including
+3,209 eligible (65.5032%), seven eligible
 categories and 100% rule consistency. There are 1,563 other records. Rule
 consistency is not independent visual correctness; see the quality report for
 visual review and runtime status.
 
-SeedConfig and privacy validators now expect 4,900 regular posts: 4,800 public
-and 100 follower-only. Catalog order maps to
+Independent visual review inspected five fixed catalog-order images per
+non-other category: 43/55 compatible labels (78.18%); eligible categories alone
+30/35 (85.71%). The criterion requires a substantial visible subject rather than
+incidental subjects or device names only mentioned in captions. This small,
+nonrandom sample is not a population accuracy estimate. Full per-image
+decisions are in scripts/seed_images/reports/c03-visual-review.json. Technology
+and sports include caption-driven false positives, but remain ineligible due
+to their category sizes; the approved rules and thresholds are unchanged.
+
+SeedConfig and privacy validators expect the retained catalog count: 100
+follower-only and the remaining posts public. Catalog order maps to
 StableSeed.DeterministicGuid(seedKey, "post", zeroBasedCatalogPosition); retain
 catalog IDs and order when comparing evaluations to seeded posts. SeedPosts
 requires the complete catalog and local files, uses source captions without
@@ -208,10 +224,13 @@ posts may have no topic tags. The old artificial two-tags/1,000-post benchmark
 quota is removed from seed validation; benchmark changes remain outside C03.
 
 Download to `Favi-BE/Favi-BE.API/wwwroot/seed-assets/posts/{catalog-id}.jpg` using
-8 workers, w=1080, JPEG, 25-second request timeout and three attempts. Verify
-image content with Pillow; write a temporary file then rename atomically.
+8 workers, w=1080, JPEG, 20-second request timeout and three attempts. Verify
+image content with Pillow by fully decoding pixels (not just checking headers);
+write a temporary file then rename atomically.
 Existing valid images are reused. Failures log IDs/error types, without secrets,
-and do not stop remaining downloads. Any missing/invalid image blocks reseeding.
+and do not stop remaining downloads. After approved 404/410 pruning, any
+missing/invalid retained image blocks reseeding. Eligibility is recalculated
+after pruning without reducing the coverage/category gates.
 Images, Python caches and .docker-local are excluded in Git's worktree-aware
 info/exclude. The existing read-only Compose mount and NGINX alias serve
 /seed-assets/ directly; no gateway or Compose change is needed.
@@ -222,6 +241,7 @@ Local preparation (use an installed Python or uv run --with pillow --no-project)
 python scripts/seed_images/relabel_posts_catalog.py
 python scripts/seed_images/validate_posts_catalog.py --self-test
 uv run --with pillow --no-project python scripts/seed_images/download_catalog_images.py
+uv run --with pillow --no-project python scripts/seed_images/prune_missing_images.py
 uv run --with pillow --no-project python scripts/seed_images/validate_posts_catalog.py --require-local-assets
 ```
 
@@ -246,14 +266,34 @@ Qdrant presence alone does not prove genuine-image embeddings; the Vector API
 color fallback is explicitly outside this task (C10). Do not claim runtime
 success until these checks finish.
 
-C03 execution status (2026-12-12): catalog/self-tests passed, Compose config
-passed and API build passed (0 errors, 22 existing warnings). Download was
-stopped at the approved blocker: post_00087 returns HTTP 404 from Unsplash after
-three attempts and a separate retry. The local image gate verifies 2,374 valid
-images and 2,526 missing/invalid images. Remaining downloads were cancelled;
-no source replacement or threshold reduction was attempted. No volume reset,
-reseed, gateway HTTP check or Qdrant check ran. C02.final.md was absent at the
-last check; the 90-minute coordination wait was not entered because asset
-completeness had already failed. The fixed visual sample includes that missing
-image, so the complete independent visual review remains for M0. C03 is not
-complete; a source-image decision is required before resuming downloads/reseed.
+Run `validate_posts_catalog.py --require-local-assets --runtime` with Pillow.
+Runtime inspection uses bounded Compose subprocesses and HTTP requests. It
+compares deterministic post IDs, exact source captions and local media paths
+against PostgreSQL; decodes every regular image through the gateway; scrolls
+Qdrant posts_demo with vectors and checks post ID membership, nonempty vectors,
+and completed manifest IndexedCount. EligibleCount is retained in the report
+so partial indexing remains visible; point presence is not a claim of complete
+catalog vector coverage. The seed-owner replica is detected from its successful
+validation marker rather than assuming replica 1 owns the seed lock.
+It also requires the pipeline validation success
+marker and a seed manifest with the current post count. Runtime failures are
+reported without emitting captured database/container output or credentials.
+
+C03 resumed execution (2026-12-12): completed all remaining downloads with
+8 workers, 20-second timeout and two retries. Only post_00087 remained HTTP 404
+and was removed under the approved policy. All 4,899 retained assets decode
+successfully. Catalog gates pass with 3,209 eligible, 65.5032% coverage, seven
+eligible categories and 100% keyword consistency; 1,563 records remain other.
+Independent visual review is recorded separately. C02.final.md was confirmed
+before the successful down -v. Clean build completed; the first up encountered
+a transient Docker Hyper-V socket timeout. Both APIs were subsequently healthy,
+and one up --no-build retry completed successfully. NGINX configuration passed.
+The final self-test/local/runtime validator exited 0: PostgreSQL has 4,899 posts
+with matching deterministic IDs, captions and local URLs; all 4,899 images
+return gateway HTTP 200 and fully decode; the Mandatory Validation Gate passed
+on seed-owner replica 2. Qdrant posts_demo contains 4,899 nonempty vectors,
+matching the completed manifest IndexedCount and EligibleCount (TargetCount
+4,925 is capped by the available 4,899 posts). All point IDs belong to this seed.
+The color fallback remains outside C03, so image provenance of embeddings is
+not claimed. Verification services are stopped after checks; volumes remain
+available. See c03-catalog-quality.json for the machine-readable results.

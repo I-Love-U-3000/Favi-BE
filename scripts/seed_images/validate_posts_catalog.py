@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+import re
 from pathlib import Path
 from relabel_posts_catalog import CATALOG, ROOT, RULES, classify, relabel, write_json
 
@@ -27,6 +28,11 @@ def self_test():
     assert normal[0]["eval_eligible"] is False
     for category, words in RULES.items():
         assert len(words) == len(set(words)), category
+    current = json.loads(CATALOG.read_text(encoding="utf-8"))
+    assert not validate(current)["errors"]
+    ineligible = [dict(item, eval_eligible=False) for item in current]
+    assert "Eligible coverage is below 60%" in validate(ineligible)["errors"]
+    assert "Fewer than 4000 regular posts remain" in validate(current[:3999])["errors"]
     print("Self-test passed")
 
 
@@ -38,8 +44,12 @@ def validate(items):
     coverage = len(eligible) / len(items) if items else 0
     rate = matching / len(eligible) if eligible else 0
     errors = []
-    if len(items) != 4900:
-        errors.append("Expected exactly 4900 regular posts")
+    config = (ROOT / "Favi-BE/Favi-BE.API/seed/config.cs").read_text(encoding="utf-8")
+    expected = re.search(r"Posts = new\((\d+), (\d+)\)", config)
+    if not expected or int(expected[1]) != len(items) or int(expected[2]) != len(items):
+        errors.append("Catalog count differs from SeedConfig.Posts")
+    if len(items) < 4000:
+        errors.append("Fewer than 4000 regular posts remain")
     if len({item["id"] for item in items}) != len(items):
         errors.append("Duplicate catalog IDs")
     if any(item.get("is_nsfw") or item["category"] not in {*RULES, "other"} for item in items):
@@ -70,11 +80,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--require-local-assets", action="store_true")
+    parser.add_argument("--runtime", action="store_true")
+    parser.add_argument("--gateway", default="http://localhost:5000")
+    parser.add_argument("--qdrant", default="http://localhost:6333")
     parser.add_argument("--report", type=Path, default=ROOT / "scripts/seed_images/reports/c03-catalog-quality.json")
     args = parser.parse_args()
     if args.self_test:
         self_test()
     report = validate(json.loads(CATALOG.read_text(encoding="utf-8")))
+    visual_report = ROOT / "scripts/seed_images/reports/c03-visual-review.json"
+    if visual_report.exists():
+        report["visual_review"] = json.loads(visual_report.read_text(encoding="utf-8"))
     if args.require_local_assets:
         from download_catalog_images import ASSETS, valid
         missing = []
@@ -83,9 +99,18 @@ if __name__ == "__main__":
                 valid((ASSETS / item["filename"]).read_bytes())
             except Exception:
                 missing.append(item["id"])
-        report["local_assets"] = {"invalid_or_missing": missing, "valid": 4900 - len(missing)}
+        report["local_assets"] = {"invalid_or_missing": missing, "valid": report["total"] - len(missing)}
         if missing:
             report["errors"].append("Local images are missing or invalid; reseed is blocked")
+    if args.runtime:
+        from validate_seed_runtime import check
+        try:
+            report["runtime"] = check(json.loads(CATALOG.read_text(encoding="utf-8")),
+                                      args.gateway, args.qdrant)
+            report["errors"].extend(report["runtime"]["errors"])
+        except Exception as error:
+            report["runtime"] = {"status": "failed", "error_type": type(error).__name__}
+            report["errors"].append("Runtime check failed: " + type(error).__name__)
     write_json(args.report, report)
     print(json.dumps(report, indent=2))
     raise SystemExit(bool(report["errors"]))
