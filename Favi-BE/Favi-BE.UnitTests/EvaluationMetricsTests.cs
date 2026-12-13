@@ -6,6 +6,29 @@ namespace Favi_BE.UnitTests;
 public class EvaluationMetricsTests
 {
     [Fact]
+    public void TopicsUseImageFrequencyWithOrdinalTiesAndAtMostThreeTags()
+    {
+        Assert.Equal(new[] { "b", "a", "c" }, EvaluationMetrics.OnboardingTopics(
+            [["b", "b", "a"], ["b", "c"], ["b", "d"], ["a"], ["c"], ["d"]]));
+        Assert.Empty(EvaluationMetrics.OnboardingTopics([]));
+        Assert.Equal(new[] { "only" }, EvaluationMetrics.OnboardingTopics([["only"]]));
+    }
+
+    [Fact]
+    public void FreshnessAndExposureAreSeparateStrictThresholdsBeforeDisplay()
+    {
+        var clock = DateTime.UnixEpoch.AddDays(3);
+        Assert.Equal(.05, EvaluationMetrics.Fresh48hAt20([clock.AddHours(-48), clock.AddHours(-47)], clock));
+        Assert.Equal(.1, EvaluationMetrics.LowExposureAt20([0, 49, 50, 51]));
+        Assert.Equal(0, EvaluationMetrics.Fresh48hAt20(Enumerable.Repeat(clock.AddDays(-3), 20).Append(clock), clock));
+        Assert.Equal(0, EvaluationMetrics.LowExposureAt20(Enumerable.Repeat(50L, 20).Append(0)));
+        // The 50th display is low exposure; the next user/session sees the accumulated count.
+        long count = 49;
+        Assert.Equal(.05, EvaluationMetrics.LowExposureAt20([count++]));
+        Assert.Equal(0, EvaluationMetrics.LowExposureAt20([count]));
+    }
+
+    [Fact]
     public void PrecisionUsesTwentyEvenOnShortPagesAndIgnoresRankTwentyOne()
     {
         Assert.Equal(.1, EvaluationMetrics.PrecisionAt20([true, false, true]));

@@ -18,7 +18,7 @@ var simulator = new Simulator(snapshot);
 Directory.CreateDirectory(Path.Combine(root, "results"));
 var configurations = new List<Configuration> {
     new("random", "main_results"), new("popularity", "main_results"), new("cold_start", "main_results"),
-    new("full", "main_results"), new("one_centroid", "ablation"), new("no_mmr", "ablation", Lambda: 1),
+    new("cold_start_oracle", "main_results"), new("full", "main_results"), new("one_centroid", "ablation"), new("no_mmr", "ablation", Lambda: 1),
     new("no_exploration_slots", "ablation", ExplorationSlots: 0)
 };
 foreach (var alpha in new[] { .1, .2, .3 })
@@ -42,15 +42,15 @@ foreach (var seed in new[] { 30, 31, 32 }) {
 foreach (var family in configurations.Select(c => c.Family).Distinct()) {
     var rows = results.Where(r => r.Config.Family == family).OrderBy(r => r.Config.Method)
         .ThenBy(r => r.Config.Alpha).ThenBy(r => r.Config.Tau).ThenBy(r => r.Config.Lambda).ToList();
-    var lines = new List<string> { "method,alpha,tau,lambda,precision_mean,precision_std,ndcg_mean,ndcg_std,category_coverage_mean,category_coverage_std,cluster_coverage_mean,cluster_coverage_std,new_post_rate_mean,new_post_rate_std,onboarding_shortage_users_mean,onboarding_shortage_users_std" };
+    var lines = new List<string> { "method,alpha,tau,lambda,precision_mean,precision_std,ndcg_mean,ndcg_std,category_coverage_mean,category_coverage_std,cluster_coverage_mean,cluster_coverage_std,fresh48h_mean,fresh48h_std,low_exposure_mean,low_exposure_std,fresh_pool_share_mean,fresh_pool_share_std,onboarding_shortage_users_mean,onboarding_shortage_users_std" };
     foreach (var group in rows.GroupBy(r => r.Config)) {
         var c = group.Key;
         lines.Add(string.Join(",", new[] { c.Method, F(c.Alpha), F(c.Tau), F(c.Lambda) }
-            .Concat(Enumerable.Range(0, 6).SelectMany(i => Stats(group.Select(r => r.Values[i]))))));
+            .Concat(Enumerable.Range(0, 8).SelectMany(i => Stats(group.OrderBy(r => r.Seed).Select(r => r.Values[i]))))));
     }
     File.WriteAllLines(Path.Combine(root, "results", family + ".csv"), lines);
 }
-var seedLines = new List<string> { "family,method,alpha,tau,lambda,seed,precision,ndcg,category_coverage,cluster_coverage,new_post_rate,onboarding_shortage_users" };
+var seedLines = new List<string> { "family,method,alpha,tau,lambda,seed,precision,ndcg,category_coverage,cluster_coverage,fresh48h,low_exposure,fresh_pool_share,onboarding_shortage_users" };
 seedLines.AddRange(results.OrderBy(r => r.Config.Family).ThenBy(r => r.Config.Method).ThenBy(r => r.Config.Alpha)
     .ThenBy(r => r.Config.Tau).ThenBy(r => r.Config.Lambda).ThenBy(r => r.Seed)
     .Select(r => string.Join(",", new[] { r.Config.Family, r.Config.Method, F(r.Config.Alpha), F(r.Config.Tau), F(r.Config.Lambda), r.Seed.ToString() }.Concat(r.Values.Select(F)))));
@@ -137,14 +137,15 @@ sealed class Simulator {
         return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(input)) / 4294967296d;
     }
     public Result Run(Configuration config, int seed, Scenario[] scenarios) {
-        var sums = new double[6];
+        var sums = new double[8];
+        sums[6] = posts.Count(p => p.CreatedAt > snapshot.Now.AddHours(-48)) / (double)posts.Length;
         // Impressions are global across these 200 new users, isolated per method/configuration/seed.
         var impressions = new Dictionary<Guid, long>(); long total = 0;
         foreach (var s in scenarios) {
             var profile = Profile(s, config.Method == "one_centroid"); var liked = new HashSet<Guid>();
-            if (s.Shortage) sums[5]++;
+            if (s.Shortage) sums[7]++;
             for (var session = 0; session < 5; session++) {
-                var eligible = config.Method == "cold_start" ? posts.Where(p => p.AuthorPrivacy == 0).ToArray()
+                var eligible = config.Method is "cold_start" or "cold_start_oracle" ? posts.Where(p => p.AuthorPrivacy == 0).ToArray()
                     : posts.Where(p => !liked.Contains(p.Id)).ToArray();
                 var page = Select(config, profile, eligible, impressions, total, s, seed, session);
                 var relevant = page.Select(p => s.Truth.ContainsKey(p.Category)).ToArray();
@@ -153,18 +154,19 @@ sealed class Simulator {
                 sums[2] += page.Select(p => p.Category).Distinct().Count() / (double)categories.Length;
                 var clusters = profile.Clusters.ToArray();
                 sums[3] += page.Select(p => Nearest(p, clusters).Id).Distinct().Count() / (double)clusters.Length;
-                sums[4] += page.Count(p => IsNew(p, impressions)) / 20d;
+                sums[4] += EvaluationMetrics.Fresh48hAt20(page.Select(p => p.CreatedAt), snapshot.Now);
+                sums[5] += EvaluationMetrics.LowExposureAt20(page.Select(p => impressions.GetValueOrDefault(p.Id)));
                 foreach (var p in page) {
                     impressions[p.Id] = impressions.GetValueOrDefault(p.Id) + 1; total++;
                     if (Uniform(seed, s.User, session, p.Id) >= (s.Truth.ContainsKey(p.Category) ? .6 : .05)) continue;
                     liked.Add(p.Id);
-                    if (config.Method is "random" or "popularity" or "cold_start") continue;
+                    if (config.Method is "random" or "popularity" or "cold_start" or "cold_start_oracle") continue;
                     // tau=-1 forces the real EMA branch to keep the ablation at one centroid throughout.
                     profile.ApplyLike(p.Vector, config.Alpha, config.Method == "one_centroid" ? -1 : config.Tau);
                 }
             }
         }
-        for (var i = 0; i < 5; i++) sums[i] /= 1000;
+        for (var i = 0; i < 6; i++) sums[i] /= 1000;
         return new(config, seed, sums);
     }
     bool IsNew(Post p, Dictionary<Guid, long> impressions) => p.CreatedAt > snapshot.Now.AddHours(-48) || impressions.GetValueOrDefault(p.Id) < 50;
@@ -173,9 +175,11 @@ sealed class Simulator {
         long total, Scenario s, int seed, int session) {
         if (c.Method == "random") return eligible.OrderBy(p => Uniform(seed, s.User, session + 100, p.Id)).Take(20).ToList();
         if (c.Method == "popularity") return eligible.OrderByDescending(p => p.Reactions + 2 * p.Comments).ThenByDescending(p => p.CreatedAt).ThenBy(p => p.Id).Take(20).ToList();
-        if (c.Method == "cold_start") {
+        if (c.Method is "cold_start" or "cold_start_oracle") {
             // Static topic baseline deliberately ignores likes, matching the approved non-adaptive protocol.
-            var topics = s.Truth.Keys.SelectMany(category => snapshot.Posts.First(p => p.Category == category).Tags).Distinct().ToArray();
+            var topics = c.Method == "cold_start_oracle"
+                ? s.Truth.Keys.SelectMany(category => snapshot.Posts.First(p => p.Category == category).Tags).Distinct().ToArray()
+                : EvaluationMetrics.OnboardingTopics(s.Selected.Select(i => map[i.PostId].Tags));
             var ordered = posts.Where(p => p.AuthorPrivacy == 0).OrderByDescending(p => p.Reactions + 2 * p.Comments).ThenByDescending(p => p.CreatedAt).ThenBy(p => p.Id).ToArray();
             var pool = topics.SelectMany(t => ordered.Where(p => p.Tags.Contains(t)).Take(20)
                 .Select((p, i) => new ColdStartCandidate(p.Id, p.Author, -i, p.Tags)))

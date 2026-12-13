@@ -90,7 +90,7 @@ Chỉ dùng catalog `eval_eligible` (category có ít nhất 100 ảnh); không 
 thị giác độc lập. `logs/C03.final.md` không có tại checkout khi triển khai C30.
 Loại toàn bộ 24 post grid và mọi bài dùng chung bất kỳ URL ảnh với bài grid khỏi tập đánh giá.
 Chỉ bài public, không NSFW/archived/deleted, tác giả không bị ban tại đồng hồ snapshot.
-Cold-start thêm điều kiện author public đúng reader. Không đưa category vào scoring/retrieval.
+Cold-start thêm điều kiện author public đúng reader. Không đưa category vào scoring/retrieval, ngoại trừ cold_start_oracle được ghi rõ là cận trên.
 
 ## Giao thức cố định
 
@@ -107,7 +107,7 @@ Cold-start thêm điều kiện author public đúng reader. Không đưa catego
   SHA-256(seed,user,session,postId), độc lập thứ tự RNG tiêu thụ từng phương pháp.
   Mọi phương pháp có state likes/impressions riêng. Impressions global trên 200 user trong
   từng method/config/seed, bắt đầu 0; tăng sau mỗi trang. Bài đã Like bị filter ở feed thích nghi.
-- Đồng hồ = max(created_at) snapshot. Bài mới nếu tuổi <48h HOẶC impressions trước hiển thị <50.
+- Đồng hồ = max(created_at) snapshot. Retrieval exploration vẫn dùng tuổi <48h HOẶC impressions <50; hai metric báo cáo được đo riêng.
 - k-NN cosine chính xác trên catalog snapshot đánh giá; chia TasteCandidates=200 theo weight
   và largest remainder đúng `TasteCandidateSource`. Retrieval trước filter liked. Exploration=50
   bài đủ điều kiện mới/ít impression theo created_at giảm rồi ID tăng. SocialCandidates=100
@@ -120,7 +120,7 @@ Cold-start thêm điều kiện author public đúng reader. Không đưa catego
 ## Baseline, ablation và quét
 
 Random lấy thứ tự ngẫu nhiên ghép cặp; popularity xếp reaction+2×comment rồi recency/ID.
-Cold-start topic lấy topic từ tags mapping category thật, pool 20/topic và fallback 60,
+cold_start lấy tags của đúng sáu ảnh đã chọn dùng cho full, đếm số ảnh chứa mỗi tag, xếp tần suất giảm rồi tag ordinal tăng khi hòa, lấy tối đa ba tag. cold_start_oracle giữ tags mapping category thật như C30: **cận trên: người dùng khai báo đúng chủ đề**. Cả hai dùng pool 20/topic và fallback 60,
 gọi `ColdStartRanker` thật. Không có graph provider; giữ nguyên baseline topic không thích nghi
 qua 5 phiên, kể cả pool/Like (chủ ý khác reader thật thoát cold-start sau Like).
 Các baseline không học gu; dùng hồ sơ onboarding ban đầu để đo cluster coverage.
@@ -140,8 +140,8 @@ P@20 = số bài relevant /20, kể cả trang thiếu. nDCG nhị phân với d
 IDCG dựa trên số bài relevant còn eligible, tối đa 20; IDCG=0 trả 0. Category coverage =
 số category trên trang / số category trong catalog đánh giá. Cluster coverage = số cụm
 có bài trên trang / số cụm hồ sơ, gán theo cosine lớn nhất (kể cả bài baseline/explore).
-New rate = số bài mới trên trang /20. Trung bình 1000 user-session trong từng seed, sau đó
-mean ± sample std (ddof=1) của ba seed. CSV giữ đầy đủ precision; bảng/PNG làm tròn.
+fresh48h = số bài có created_at > clock−48h trên trang /20 (biên đúng 48h bị loại). low_exposure = số bài có impressions tích lũy trước hiển thị <50 /20; tích lũy qua tất cả user và phiên, riêng từng method/config/seed, tăng sau trang. fresh_pool_share = số bài <48h / toàn bộ catalog đánh giá sau loại grid, cùng mốc clock; đây là mốc so sánh cố định, không phải metric xếp hạng. Trung bình 1000 user-session trong từng seed, sau đó
+mean ± sample std (ddof=1) của ba seed, cộng theo thứ tự seed tăng để tái lập số thực. CSV giữ đầy đủ precision; bảng/PNG làm tròn.
 
 Xoá: hồ sơ ban đầu có >1 cụm, chọn cụm đầu theo thứ tự onboarding; cố định membership bài
 theo centroid trước xóa. So trang trước/sau trên pool/counts không đổi, không Like xen giữa.
@@ -157,26 +157,29 @@ edit_compliance.csv, seed_results.csv; baseline.png, alpha_tau.png, lambda.png.
 Hình: [baseline/full](../../evaluation/results/baseline.png),
 [alpha × tau](../../evaluation/results/alpha_tau.png), [MMR lambda](../../evaluation/results/lambda.png).
 Không báo latency vì chạy offline song song không đại diện latency HTTP/production.
-`plot.py` kiểm 57 hàng seed, đủ ba seed, metric hữu hạn [0,1] và sinh bảng trực tiếp từ CSV.
+`plot.py` kiểm 60 hàng seed, đủ ba seed, metric hữu hạn [0,1] và sinh bảng trực tiếp từ CSV.
 
 <!-- RESULTS START -->
 
 Snapshot: 3145 bài hợp lệ, 3121 bài sau loại grid; keyword consistency=100.00%; clock=2026-12-12T14:27:05.103148+00:00.
 
-| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | New rate |
-|---|---:|---:|---:|---:|---:|
-| cold_start | 0.8241 ± 0.0169 | 0.8106 ± 0.0168 | 0.3360 ± 0.0029 | 0.7266 ± 0.0140 | 0.2207 ± 0.0101 |
-| full | 0.4577 ± 0.0196 | 0.4443 ± 0.0199 | 0.6957 ± 0.0104 | 1.0000 ± 0.0000 | 0.9778 ± 0.0036 |
-| popularity | 0.1138 ± 0.0103 | 0.1069 ± 0.0106 | 0.8821 ± 0.0035 | 0.6780 ± 0.0098 | 0.1350 ± 0.0035 |
-| random | 0.2522 ± 0.0110 | 0.2515 ± 0.0115 | 0.9294 ± 0.0018 | 0.8896 ± 0.0038 | 1.0000 ± 0.0000 |
+| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | Fresh48h | Low exposure | Fresh pool share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| cold_start | 0.2735 ± 0.0134 | 0.2722 ± 0.0141 | 0.4955 ± 0.0022 | 0.7985 ± 0.0153 | 0.0532 ± 0.0015 | 0.0875 ± 0.0000 | 0.0618 ± 0.0000 |
+| cold_start_oracle | 0.8241 ± 0.0169 | 0.8106 ± 0.0168 | 0.3360 ± 0.0029 | 0.7266 ± 0.0140 | 0.0410 ± 0.0035 | 0.1933 ± 0.0064 | 0.0618 ± 0.0000 |
+| full | 0.4577 ± 0.0196 | 0.4443 ± 0.0199 | 0.6957 ± 0.0104 | 1.0000 ± 0.0000 | 0.3622 ± 0.0056 | 0.7984 ± 0.0043 | 0.0618 ± 0.0000 |
+| popularity | 0.1138 ± 0.0103 | 0.1069 ± 0.0106 | 0.8821 ± 0.0035 | 0.6780 ± 0.0098 | 0.0399 ± 0.0002 | 0.0982 ± 0.0036 | 0.0618 ± 0.0000 |
+| random | 0.2522 ± 0.0110 | 0.2515 ± 0.0115 | 0.9294 ± 0.0018 | 0.8896 ± 0.0038 | 0.0619 ± 0.0022 | 1.0000 ± 0.0000 | 0.0618 ± 0.0000 |
+
+cold_start_oracle: **cận trên: người dùng khai báo đúng chủ đề**.
 
 Ablation:
 
-| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | New rate |
-|---|---:|---:|---:|---:|---:|
-| no_exploration_slots | 0.4694 ± 0.0211 | 0.4660 ± 0.0211 | 0.6635 ± 0.0080 | 1.0000 ± 0.0000 | 0.9637 ± 0.0031 |
-| no_mmr | 0.4666 ± 0.0164 | 0.4619 ± 0.0136 | 0.6465 ± 0.0076 | 1.0000 ± 0.0000 | 0.9669 ± 0.0057 |
-| one_centroid | 0.5247 ± 0.0173 | 0.5175 ± 0.0169 | 0.6663 ± 0.0099 | 1.0000 ± 0.0000 | 0.9956 ± 0.0003 |
+| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | Fresh48h | Low exposure | Fresh pool share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| no_exploration_slots | 0.4694 ± 0.0211 | 0.4660 ± 0.0211 | 0.6635 ± 0.0080 | 1.0000 ± 0.0000 | 0.2784 ± 0.0070 | 0.7945 ± 0.0054 | 0.0618 ± 0.0000 |
+| no_mmr | 0.4666 ± 0.0164 | 0.4619 ± 0.0136 | 0.6465 ± 0.0076 | 1.0000 ± 0.0000 | 0.3658 ± 0.0068 | 0.7738 ± 0.0068 | 0.0618 ± 0.0000 |
+| one_centroid | 0.5247 ± 0.0173 | 0.5175 ± 0.0169 | 0.6663 ± 0.0099 | 1.0000 ± 0.0000 | 0.3495 ± 0.0027 | 0.8525 ± 0.0033 | 0.0618 ± 0.0000 |
 
 Edit compliance (per seed):
 
@@ -194,18 +197,18 @@ Edit mean ± sample std across three seeds:
 - locked_share_before: 0.2302 ± 0.0124
 - locked_share_after: 0.2297 ± 0.0129
 
-Onboarding shortage users (mean ± sample std): cold_start=128.67 ± 8.74, full=128.67 ± 8.74, popularity=128.67 ± 8.74, random=128.67 ± 8.74.
+Onboarding shortage users (mean ± sample std): cold_start=128.67 ± 8.74, cold_start_oracle=128.67 ± 8.74, full=128.67 ± 8.74, popularity=128.67 ± 8.74, random=128.67 ± 8.74.
 
-Diễn giải từ CSV: full P@20=0.4577; random=0.2522; popularity=0.1138; cold_start=0.8241; one_centroid=0.5247. Các giá trị này không chứng minh full tối ưu precision. Category coverage full / bỏ MMR / bỏ chỗ khám phá: 0.6957 / 0.6465 / 0.6635.
+Diễn giải từ CSV: full P@20=0.4577; random=0.2522; popularity=0.1138; cold_start=0.2735; cold_start_oracle=0.8241; one_centroid=0.5247. Các giá trị này không chứng minh full tối ưu precision. Category coverage full / bỏ MMR / bỏ chỗ khám phá: 0.6957 / 0.6465 / 0.6635.
 
 Quét alpha × tau: P@20 mean từ 0.4545 đến 0.4584; không coi khác biệt nhỏ này là có ý nghĩa thống kê. Quét lambda 0.5 → 0.9: P@20 0.4485 → 0.4643, category coverage 0.7191 → 0.6650.
 
 <!-- RESULTS END -->
 
-## Diễn giải và giới hạn
+## Mối đe doạ tính hợp lệ
 
 Cluster coverage=1 của một centroid là trường hợp mẫu số bằng 1, không chứng minh
-đa sở thích tốt. Cold-start biết topic thật và lặp lại baseline tĩnh qua 5 phiên
+đa sở thích tốt. cold_start_oracle biết topic thật từ cùng tags dùng suy relevance nên là oracle, chỉ là cận trên khi người dùng khai báo đúng chủ đề. Cả hai cold-start lặp lại baseline tĩnh qua 5 phiên
 theo giao thức; lợi thế đo được không đồng nghĩa vượt trội trên người dùng thật.
 
 Đọc baseline/full và ablation cùng độ lệch giữa seed, không coi chênh lệch nhỏ là có ý nghĩa
@@ -214,9 +217,9 @@ việc bài còn gần các cụm khác hoặc thuộc exploration có thể là
 Khóa giữ centroid/weight, không đảm bảo tỷ lệ bài của cụm khóa trong feed bất biến.
 
 Nhãn keyword có nhiễu; caption cũng tham gia embedding tạo tương quan với relevance.
-Onboarding grid 24 ảnh có thể thiếu category, thống kê shortage cho thấy giới hạn đó.
+Onboarding grid 24 ảnh thiếu đủ sáu ảnh đúng gu cho khoảng 128/200 user (mean 128.67, std 8.74); fallback epsilon có thể làm lệch cả full và cold_start thực tế.
 Mô hình Like đơn giản, không dislike/skip/dwell time, user mới không follow, không phản ánh
-user cũ. Impressions ban đầu 0 có thể khiến new rate gần 1 theo nhánh <50, không chứng minh
+user cũ. Impressions ban đầu 0 có thể khiến low_exposure gần 1 (đặc biệt random), không chứng minh
 phân phối nội dung mới theo thời gian tốt. Exact k-NN khác Qdrant ANN; dùng catalog đã lọc
 đánh giá thay vì toàn bộ kho và snapshot đa dịch vụ không atomic. Centroid/UUID/timestamps
 domain mới có thể khác giữa lần chạy nhưng không dùng để seed/tie-break kết quả.
@@ -228,10 +231,10 @@ dotnet test Favi-BE/Favi-BE.UnitTests --filter FullyQualifiedName~EvaluationMetr
 dotnet test Favi-BE/Favi-BE.sln
 ```
 
-Metric tests dùng ví dụ tay, trang thiếu, IDCG=0; thêm test dừng MMR không đổi trang đầu.
-Kiểm chứng C30 ngày 13/12/2026: 3 test EvaluationMetrics pass; toàn solution
-72 unit tests + 67 architecture tests pass, không fail/skip. Cảnh báo SignalR
+Metric tests dùng ví dụ tay, trang thiếu, IDCG=0, biên 48 giờ/50 impressions và top ba tag theo số ảnh với tie-break ordinal; giữ test dừng MMR không đổi trang đầu.
+Kiểm chứng C32 ngày 13/12/2026: 5 test EvaluationMetrics pass; toàn solution
+74 unit tests + 67 architecture tests pass, không fail/skip. Cảnh báo SignalR
 NU1903 và xung đột phiên bản EF hiện có được ghi nhận, không đổi dependency ngoài scope.
-Hai lần chạy đầy đủ trên cùng snapshot cho SHA-256 trùng khớp ở cả 6 CSV;
-ba PNG đã được kiểm trực quan. Snapshot 21.48 MB được giữ local và ignore khỏi Git.
-Rollback bằng revert commit C30, không migration, không thay dữ liệu hay key.
+Hai lần chạy đầy đủ liên tiếp trên code C32 cuối và cùng snapshot cho SHA-256 trùng khớp ở cả 6 CSV;
+ba PNG đã được sinh lại và kiểm trực quan. CSV/PNG của C31 không bị thay đổi. Snapshot 21.48 MB được giữ local và ignore khỏi Git.
+Rollback bằng revert commit C32, không migration, không thay dữ liệu hay key.
