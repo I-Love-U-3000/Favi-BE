@@ -182,11 +182,12 @@ if (-not $hasFailure) {
         $selected2 = @($coffeeIndices | Select-Object -First 3)
 
         if ($selected1.Count -eq 0 -or $selected2.Count -eq 0) {
-            # Compute cosine similarity with mountain post via Qdrant embeddings so Like(mountain) creates a NEW cluster (cos < 0.55)
-            $allIds = @($tiles | ForEach-Object { $_.postId })
+            # Compute cosine similarity with mountain posts via Qdrant embeddings so Like(mountain) creates a NEW cluster (cos < 0.55)
+            $allTileIds = @($tiles | ForEach-Object { $_.postId })
+            $allMtnIds = @($mtnPosts | ForEach-Object { $_.id })
+            $chosenMtnId = if ($mtnCount -gt 0) { $mtnPosts[0].id } else { $null }
             if ($mtnCount -gt 0) {
-                $mtnId = $mtnPosts[0].id
-                $qBody = @{ ids = @($allIds + $mtnId); with_vector = $true; with_payload = $false } | ConvertTo-Json
+                $qBody = @{ ids = @($allTileIds + $allMtnIds); with_vector = $true; with_payload = $false } | ConvertTo-Json
                 $qResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points" -Method Post -ContentType "application/json" -Body $qBody
                 $vecMap = @{}
                 foreach ($pt in $qResp.result) {
@@ -194,6 +195,9 @@ if (-not $hasFailure) {
                 }
 
                 function Get-Cosine([double[]]$a, [double[]]$b) {
+                    if ($null -eq $a -or $null -eq $b -or $a.Length -ne $b.Length -or $a.Length -lt 10) {
+                        throw "Invalid vector lengths for cosine: a=$($a.Length), b=$($b.Length)"
+                    }
                     $dot = 0.0; $na = 0.0; $nb = 0.0
                     for ($k = 0; $k -lt $a.Length; $k++) {
                         $dot += $a[$k] * $b[$k]
@@ -219,37 +223,88 @@ if (-not $hasFailure) {
                     return ,$sum
                 }
 
-                $mtnVec = $vecMap["$mtnId"]
-                $allScored = @()
-                for ($i = 0; $i -lt $tiles.Count; $i++) {
-                    $postId = "$($tiles[$i].postId)"
-                    if ($vecMap.ContainsKey($postId) -and $null -ne $mtnVec) {
-                        $cosMtn = Get-Cosine $vecMap[$postId] $mtnVec
-                        $allScored += [PSCustomObject]@{ Index = ($i + 1); PostId = $postId; Vec = $vecMap[$postId]; CosMtn = $cosMtn }
+                $bestCombo = $null
+                foreach ($mp in $mtnPosts) {
+                    $candMtnId = "$($mp.id)"
+                    if (-not $vecMap.ContainsKey($candMtnId)) { continue }
+                    $mtnVec = $vecMap[$candMtnId]
+                    $allScored = @()
+                    for ($i = 0; $i -lt $tiles.Count; $i++) {
+                        $postId = "$($tiles[$i].postId)"
+                        if ($vecMap.ContainsKey($postId)) {
+                            $cosMtn = Get-Cosine $vecMap[$postId] $mtnVec
+                            $allScored += [PSCustomObject]@{ Index = ($i + 1); PostId = $postId; Vec = $vecMap[$postId]; CosMtn = $cosMtn }
+                        }
                     }
-                }
-                $candidates = @($allScored | Where-Object { $_.CosMtn -lt 0.54 })
-                if ($candidates.Count -lt 6 -and $allScored.Count -ge 6) {
-                    $candidates = @($allScored | Sort-Object CosMtn | Select-Object -First 12)
-                }
-
-                if ($candidates.Count -ge 6) {
-                    $seed1 = $candidates | Sort-Object CosMtn | Select-Object -First 1
-                    $g1 = @($seed1) + @($candidates | Where-Object { $_.Index -ne $seed1.Index } | Sort-Object { Get-Cosine $_.Vec $seed1.Vec } -Descending | Select-Object -First 2)
-                    $g1Indices = @($g1 | ForEach-Object { $_.Index })
-                    $c1 = Get-Centroid @($g1 | ForEach-Object { $_.Vec })
+                    if ($allScored.Count -lt 6) { continue }
+                    $byMtn = @($allScored | Sort-Object CosMtn)
+                    $g1 = @($byMtn[0], $byMtn[1], $byMtn[2])
+                    $g1Vecs = New-Object 'System.Collections.Generic.List[double[]]'
+                    foreach ($item in $g1) { $g1Vecs.Add($item.Vec) }
+                    $c1 = Get-Centroid $g1Vecs.ToArray()
                     $cosC1Mtn = Get-Cosine $c1 $mtnVec
 
-                    $rem = @($candidates | Where-Object { $g1Indices -notcontains $_.Index })
-                    $seed2 = $rem | Sort-Object { Get-Cosine $_.Vec $seed1.Vec } | Select-Object -First 1
-                    $g2 = @($seed2) + @($rem | Where-Object { $_.Index -ne $seed2.Index } | Sort-Object { Get-Cosine $_.Vec $seed2.Vec } -Descending | Select-Object -First 2)
-                    $c2 = Get-Centroid @($g2 | ForEach-Object { $_.Vec })
+                    $g2 = @($byMtn[3], $byMtn[4], $byMtn[5])
+                    $g2Vecs = New-Object 'System.Collections.Generic.List[double[]]'
+                    foreach ($item in $g2) { $g2Vecs.Add($item.Vec) }
+                    $c2 = Get-Centroid $g2Vecs.ToArray()
                     $cosC2Mtn = Get-Cosine $c2 $mtnVec
 
+                    $maxCos = [Math]::Max($cosC1Mtn, $cosC2Mtn)
+                    if ($null -eq $bestCombo -or $maxCos -lt $bestCombo.MaxCos) {
+                        $bestCombo = [PSCustomObject]@{
+                            MtnId = $candMtnId; G1 = $g1; G2 = $g2
+                            Cos1 = $cosC1Mtn; Cos2 = $cosC2Mtn; MaxCos = $maxCos
+                        }
+                    }
+                    if ($maxCos -lt 0.50) { break }
+                }
+
+                $verified = $false
+                $verifyDetail = "not_verified"
+                if ($null -ne $bestCombo) {
+                    $chosenMtnId = $bestCombo.MtnId
+                    $g1 = $bestCombo.G1
+                    $g2 = $bestCombo.G2
+                    $cosC1Mtn = $bestCombo.Cos1
+                    $cosC2Mtn = $bestCombo.Cos2
                     $selected1 = @($g1 | ForEach-Object { $_.Index })
                     $selected2 = @($g2 | ForEach-Object { $_.Index })
-                    $topic1Name = ("nhóm 1 (cos_mtn={0:N3} < 0.55)" -f $cosC1Mtn)
-                    $topic2Name = ("nhóm 2 (cos_mtn={0:N3} < 0.55)" -f $cosC2Mtn)
+                    $topic1Name = ("nhóm 1 (cos_mtn={0:N3})" -f $cosC1Mtn)
+                    $topic2Name = ("nhóm 2 (cos_mtn={0:N3})" -f $cosC2Mtn)
+
+                    # Verify with real API using a temp account
+                    $vSuffix = -join (1..3 | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
+                    $vUser = "demov$vSuffix"
+                    $vRegBody = @{
+                        email = "$vUser@demo.local"
+                        password = $password
+                        username = $vUser
+                        displayName = "Verify $vSuffix"
+                    } | ConvertTo-Json
+                    $vReg = Invoke-RestMethod -Uri "http://localhost:5000/api/auth/register" -Method Post -ContentType "application/json" -Body $vRegBody
+
+                    $selPostIds = @($g1 | ForEach-Object { $_.PostId }) + @($g2 | ForEach-Object { $_.PostId })
+                    $onbBody = @{ postIds = $selPostIds } | ConvertTo-Json
+                    $onbHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
+                    Invoke-RestMethod -Uri "http://localhost:5000/api/taste/onboarding" -Method Post -Headers $onbHeaders -ContentType "application/json" -Body $onbBody | Out-Null
+                    $likeHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
+                    Invoke-RestMethod -Uri "http://localhost:5000/api/posts/$chosenMtnId/reactions?type=Like" -Method Post -Headers $likeHeaders | Out-Null
+
+                    $vHeaders = @{ Authorization = "Bearer $($vReg.accessToken)" }
+                    $clusterCount = 0
+                    $pollDeadline = (Get-Date).AddSeconds(15)
+                    while ((Get-Date) -lt $pollDeadline) {
+                        Start-Sleep -Milliseconds 1500
+                        $prof = Invoke-RestMethod -Uri "http://localhost:5000/api/taste/profile" -Method Get -Headers $vHeaders
+                        $clusterCount = @($prof.clusters).Count
+                        if ($clusterCount -ge 3) {
+                            $verified = $true
+                            $verifyDetail = "verified: 3 clusters after mountain like"
+                            Write-Host "[demo-reset] $verifyDetail (mtn=$chosenMtnId, cos1=$($cosC1Mtn.ToString('N3')), cos2=$($cosC2Mtn.ToString('N3')))"
+                            break
+                        }
+                    }
                 }
             }
 
@@ -260,21 +315,21 @@ if (-not $hasFailure) {
         $planLines.Add("step1_topic1=$topic1Name | tiles=$($selected1 -join ',')")
         $planLines.Add("step1_topic2=$topic2Name | tiles=$($selected2 -join ',')")
         if ($mtnCount -gt 0) {
-            $mtnId = $mtnPosts[0].id
-            $planLines.Add("step2_mountain_post_id=$mtnId")
-            $planLines.Add("step2_mountain_url=http://localhost:3000/vi/posts/$mtnId")
+            $planLines.Add("step2_mountain_post_id=$chosenMtnId")
+            $planLines.Add("step2_mountain_url=http://localhost:3000/vi/posts/$chosenMtnId")
         }
         $planLines.Add("semantic_neon_city_night_count=$neonCount")
         $planLines.Add("semantic_mountain_count=$mtnCount")
+        $planLines.Add("verification=$verifyDetail")
 
         $planFile = Join-Path $dockerLocal "demo-plan.txt"
         $planLines | Set-Content -Path $planFile -Encoding UTF8
 
-        if ($tiles.Count -ge 6 -and $neonCount -ge 6 -and $mtnCount -ge 6) {
-            Add-StepResult "4. Demo data" "PASS" "grid=$($tiles.Count), neon=$neonCount, mountain=$mtnCount"
+        if ($tiles.Count -ge 6 -and $neonCount -ge 6 -and $mtnCount -ge 6 -and $verified) {
+            Add-StepResult "4. Demo data" "PASS" "grid=$($tiles.Count), neon=$neonCount, mountain=$mtnCount, $verifyDetail"
         }
         else {
-            Add-StepResult "4. Demo data" "FAIL" "Insufficient data: grid=$($tiles.Count), neon=$neonCount, mountain=$mtnCount"
+            Add-StepResult "4. Demo data" "FAIL" "grid=$($tiles.Count), neon=$neonCount, mountain=$mtnCount, verification=$verifyDetail"
             $hasFailure = $true
         }
     }
