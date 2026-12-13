@@ -26,3 +26,5 @@ Welcome to the comprehensive technical documentation for the **Favi Backend (Fav
 1. **Review Before Execution**: Before adding features, fixing bugs, or refactoring any module, thoroughly read the relevant documentation in this directory.
 2. **Synchronous Documentation Updates**: Whenever architectural logic, API contracts, schemas, or processing flows change, update the corresponding documentation within the same commit/task.
 3. **Respect Module Boundaries**: Never directly access DB contexts or internal services of another module; all cross-module interactions must go through Integration Events (Outbox/Inbox) or public Facade/Contract interfaces.
+
+- [Kịch bản Demo 6 phút — Taste Funnel](demo/KICH_BAN_DEMO.md)
