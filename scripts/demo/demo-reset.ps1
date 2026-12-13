@@ -164,26 +164,6 @@ if (-not $hasFailure) {
             }
         }
 
-        $topic1Name = "mèo/cat"
-        $topic2Name = "cà phê/coffee"
-        $selected1 = @($catIndices | Select-Object -First 3)
-        $selected2 = @($coffeeIndices | Select-Object -First 3)
-
-        if ($selected1.Count -eq 0 -or $selected2.Count -eq 0) {
-            $sortedBuckets = $topicBuckets.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending
-            if ($selected1.Count -eq 0 -and $sortedBuckets.Count -ge 1) {
-                $b1 = $sortedBuckets[0]
-                $topic1Name = "thay thế: $($b1.Key)"
-                $selected1 = @($b1.Value | Select-Object -First 3)
-            }
-            if ($selected2.Count -eq 0 -and $sortedBuckets.Count -ge 2) {
-                $b2 = $sortedBuckets[1]
-                $topic2Name = "thay thế: $($b2.Key)"
-                $selected2 = @($b2.Value | Select-Object -First 3)
-            }
-            Write-Host "[demo-reset] Grid topic substitution -> Topic1='$topic1Name' ($($selected1 -join ',')), Topic2='$topic2Name' ($($selected2 -join ','))"
-        }
-
         # Semantic search: "neon city night" and "mountain"
         $neonBody = @{ query = "neon city night"; page = 1; pageSize = 20 } | ConvertTo-Json
         $neonResp = Invoke-RestMethod -Uri "http://localhost:5000/api/search/semantic" -Method Post -Headers $headers -ContentType "application/json" -Body $neonBody
@@ -195,6 +175,86 @@ if (-not $hasFailure) {
         $mtnPosts = @($mtnResp.posts)
         if ($mtnPosts.Count -eq 0 -and $null -ne $mtnResp.data) { $mtnPosts = @($mtnResp.data) }
         $mtnCount = $mtnPosts.Count
+
+        $topic1Name = "mèo/cat"
+        $topic2Name = "cà phê/coffee"
+        $selected1 = @($catIndices | Select-Object -First 3)
+        $selected2 = @($coffeeIndices | Select-Object -First 3)
+
+        if ($selected1.Count -eq 0 -or $selected2.Count -eq 0) {
+            # Compute cosine similarity with mountain post via Qdrant embeddings so Like(mountain) creates a NEW cluster (cos < 0.55)
+            $allIds = @($tiles | ForEach-Object { $_.postId })
+            if ($mtnCount -gt 0) {
+                $mtnId = $mtnPosts[0].id
+                $qBody = @{ ids = @($allIds + $mtnId); with_vector = $true; with_payload = $false } | ConvertTo-Json
+                $qResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points" -Method Post -ContentType "application/json" -Body $qBody
+                $vecMap = @{}
+                foreach ($pt in $qResp.result) {
+                    $vecMap["$($pt.id)"] = [double[]]$pt.vector
+                }
+
+                function Get-Cosine([double[]]$a, [double[]]$b) {
+                    $dot = 0.0; $na = 0.0; $nb = 0.0
+                    for ($k = 0; $k -lt $a.Length; $k++) {
+                        $dot += $a[$k] * $b[$k]
+                        $na += $a[$k] * $a[$k]
+                        $nb += $b[$k] * $b[$k]
+                    }
+                    if ($na -eq 0 -or $nb -eq 0) { return 0.0 }
+                    return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
+                }
+
+                function Get-Centroid([object[]]$vecs) {
+                    $dim = $vecs[0].Length
+                    $sum = New-Object double[] $dim
+                    foreach ($v in $vecs) {
+                        for ($k = 0; $k -lt $dim; $k++) { $sum[$k] += $v[$k] }
+                    }
+                    $norm = 0.0
+                    for ($k = 0; $k -lt $dim; $k++) { $norm += $sum[$k] * $sum[$k] }
+                    $norm = [Math]::Sqrt($norm)
+                    if ($norm -gt 0) {
+                        for ($k = 0; $k -lt $dim; $k++) { $sum[$k] /= $norm }
+                    }
+                    return ,$sum
+                }
+
+                $mtnVec = $vecMap["$mtnId"]
+                $allScored = @()
+                for ($i = 0; $i -lt $tiles.Count; $i++) {
+                    $postId = "$($tiles[$i].postId)"
+                    if ($vecMap.ContainsKey($postId) -and $null -ne $mtnVec) {
+                        $cosMtn = Get-Cosine $vecMap[$postId] $mtnVec
+                        $allScored += [PSCustomObject]@{ Index = ($i + 1); PostId = $postId; Vec = $vecMap[$postId]; CosMtn = $cosMtn }
+                    }
+                }
+                $candidates = @($allScored | Where-Object { $_.CosMtn -lt 0.54 })
+                if ($candidates.Count -lt 6 -and $allScored.Count -ge 6) {
+                    $candidates = @($allScored | Sort-Object CosMtn | Select-Object -First 12)
+                }
+
+                if ($candidates.Count -ge 6) {
+                    $seed1 = $candidates | Sort-Object CosMtn | Select-Object -First 1
+                    $g1 = @($seed1) + @($candidates | Where-Object { $_.Index -ne $seed1.Index } | Sort-Object { Get-Cosine $_.Vec $seed1.Vec } -Descending | Select-Object -First 2)
+                    $g1Indices = @($g1 | ForEach-Object { $_.Index })
+                    $c1 = Get-Centroid @($g1 | ForEach-Object { $_.Vec })
+                    $cosC1Mtn = Get-Cosine $c1 $mtnVec
+
+                    $rem = @($candidates | Where-Object { $g1Indices -notcontains $_.Index })
+                    $seed2 = $rem | Sort-Object { Get-Cosine $_.Vec $seed1.Vec } | Select-Object -First 1
+                    $g2 = @($seed2) + @($rem | Where-Object { $_.Index -ne $seed2.Index } | Sort-Object { Get-Cosine $_.Vec $seed2.Vec } -Descending | Select-Object -First 2)
+                    $c2 = Get-Centroid @($g2 | ForEach-Object { $_.Vec })
+                    $cosC2Mtn = Get-Cosine $c2 $mtnVec
+
+                    $selected1 = @($g1 | ForEach-Object { $_.Index })
+                    $selected2 = @($g2 | ForEach-Object { $_.Index })
+                    $topic1Name = ("nhóm 1 (cos_mtn={0:N3} < 0.55)" -f $cosC1Mtn)
+                    $topic2Name = ("nhóm 2 (cos_mtn={0:N3} < 0.55)" -f $cosC2Mtn)
+                }
+            }
+
+            Write-Host "[demo-reset] Grid topic substitution -> Topic1='$topic1Name' ($($selected1 -join ',')), Topic2='$topic2Name' ($($selected2 -join ','))"
+        }
 
         $planLines.Add("username=$username")
         $planLines.Add("step1_topic1=$topic1Name | tiles=$($selected1 -join ',')")
