@@ -209,6 +209,46 @@ pwsh ./k6-tests/stress-spike-soak/run-all.ps1 -BaseUrl http://localhost:5000 -So
 
 ### 5.4 Standalone Quick-Run Scripts
 
+### C31: TasteFeed flag comparison in container k6
+
+Run `powershell -NoProfile -File evaluation/k6/run.ps1` (Windows PowerShell 5.1)
+or `pwsh -File evaluation/k6/run.ps1` (PowerShell 7+) from repository root.
+Requires Docker and the existing local `.docker-local/flag-compose.yml` enabling both
+API replicas, and the seeded users from `load_test_feed.js`. No host k6 is needed.
+The runner uses the Rancher Desktop Compose binary with DOCKER_CONFIG pointing
+to the ignored `.docker-local` directory. It never builds images or stops the stack.
+
+Six runs (on x3, off x3) use `grafana/k6:1.6.1` through
+`http://host.docker.internal:5000`, ten VUs, ten seconds warm-up, a five-second
+drain gap, and sixty seconds measurement. Five identities log in once each in
+setup, within auth burst; ten VUs share the tokens. Setup reads each profile;
+if clusters are empty, it gets the grid and submits the first six images with
+Idempotency-Key. Repeated runs preserve existing profiles. This benchmark measures
+onboarded users. Ten VUs sleep
+two seconds per request, limiting feed traffic to at most five requests/second,
+below the actual gateway api_limit of 600/min/IP; auth_limit remains 10/min/IP.
+No gateway setting is changed. Feed requests target `/api/posts/feed?page=1&pageSize=20`.
+
+`evaluation/results/k6_feed_{on|off}_{1|2|3}.json` preserves k6 summary exports.
+`k6_feed.csv` reports measured-only latency p50/p95/p99 (ms), failed status/body
+fraction, and request count divided by the fixed 60s window (rps). Login/warm-up
+requests do not contribute to these CSV metrics. HTTP 200 with a `data` array is
+required, and the runner rejects any run with >=1% errors.
+`scoring_ms.csv` reports per-on-run count/p50/p95/max from both API logs since
+run start (including warm-up). Percentiles use linear interpolation on sorted
+samples. The timer covers scoring plus MMR, excluding candidate retrieval and
+hydration; missing samples fail the runner rather than becoming zero.
+
+Compose uses base + flag override for on and base only for off. A finally block
+always restores on, checks `printenv TasteFeed__Enabled` is `true` on both APIs,
+and leaves the stack running. NGINX reload refreshes upstream addresses after
+container recreation. Every child process has a timeout; timed-out load containers
+are removed. Compare results only within the same local dataset/hardware; feed
+reads update impression state, so sequential runs are not identical snapshots.
+Scoring logs are scoped by replica and timestamp, not request identity; keep other
+feed traffic idle during collection. CSV percentiles are per run; compare the
+arithmetic mean of the three p95/p99 values, not a pooled latency percentile.
+
 To execute standalone performance scripts located at the backend repository root:
 
 ```powershell

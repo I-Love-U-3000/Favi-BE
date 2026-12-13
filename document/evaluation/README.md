@@ -1,5 +1,52 @@
 # C30 — Đánh giá K3
 
+## Hiệu năng feed (C31)
+
+Chạy tại gốc repository bằng Windows PowerShell 5.1:
+`powershell -NoProfile -File evaluation/k6/run.ps1`;
+PowerShell 7 dùng `pwsh -File evaluation/k6/run.ps1`. Không cần k6 trên host.
+
+Container `grafana/k6:1.6.1` gọi `http://host.docker.internal:5000`,
+GET `/api/posts/feed?page=1&pageSize=20`: 10 VU, warm-up 10 giây,
+nghỉ chuyển pha 5 giây, đo 60 giây; ba lượt bật rồi ba lượt tắt TasteFeed.
+Năm user seed login tuần tự một lần trong setup; 10 VU dùng chung token,
+nghỉ 2 giây sau mỗi request (tối đa 5 req/s, dưới 600 req/phút/IP).
+Setup đọc profile; nếu chưa có cụm, lấy grid và gửi sáu ảnh đầu qua onboarding
+với Idempotency-Key. Benchmark đo user **đã onboarding**; không ghi đè gu có sẵn.
+
+`evaluation/results/k6_feed.csv`: 6 dòng, p50/p95/p99 ms, err_rate, req/s.
+`scoring_ms.csv`: 3 dòng, count/p50/p95/max ms, lấy log hai API từ lúc bắt đầu
+mỗi lượt bật, gồm warm-up. Scoring chỉ đo score + MMR, không gồm lấy ứng viên
+hoặc hydration. Sáu summary JSON giữ kết quả k6, loại setup_data chứa token.
+Latency/error/rps chỉ tính pha đo; runner yêu cầu lỗi dưới 1% và có mẫu scoring.
+
+Runner dùng Compose binary Rancher Desktop và DOCKER_CONFIG local bị ignore,
+base + flag override khi bật, base khi tắt, không build hoặc stop/down.
+Finally luôn bật lại và kiểm E21 trên cả hai replica; stack được giữ chạy.
+Các process có timeout, container tải dư được dọn. NGINX reload sau khi recreate
+API để cập nhật địa chỉ upstream. Không đổi gateway hoặc key.
+Feed đọc có cập nhật impressions nên các lượt không dùng snapshot giống hệt nhau;
+kết quả local chỉ dùng so sánh trên cùng máy/dataset, không suy ra tải production.
+Xem [quy trình benchmark](../07_TESTING_AND_BENCHMARKING.md#c31-tastefeed-flag-comparison-in-container-k6).
+
+Kết quả local ngày 2026-12-13 (trung bình percentile của ba lượt, không phải
+percentile gộp; đơn vị ms):
+
+| TasteFeed | Mean p95 | Mean p99 | Tỉ lệ lỗi cả ba lượt |
+|---|---:|---:|---:|
+| Bật | 1017.58 | 2178.60 | 0% |
+| Tắt | 407.70 | 630.35 | 0% |
+
+| Lượt bật | Mẫu scoring | p50 scoring | p95 scoring | Max scoring |
+|---|---:|---:|---:|---:|
+| 1 | 282 | 55.26 | 92.52 | 245.09 |
+| 2 | 285 | 55.10 | 85.12 | 197.46 |
+| 3 | 278 | 57.19 | 94.68 | 170.50 |
+
+Đạt gate C31 về lỗi dưới 1%; chưa đạt SLO feed p95 250 ms của tài liệu 07.
+Log scoring chỉ lọc replica/mốc thời gian, có thể lẫn request ngoài benchmark
+nếu người khác cùng gọi feed. Không kết luận nút thắt từ timer scoring riêng.
+
 Đây là **kiểm nghiệm cơ chế bằng người dùng mô phỏng**, không phải người dùng thật.
 Không suy diễn kết quả thành hiệu quả sản phẩm hay bằng chứng nhân quả ở người dùng thật.
 
