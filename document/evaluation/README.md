@@ -1,0 +1,190 @@
+# C30 — Đánh giá K3
+
+Đây là **kiểm nghiệm cơ chế bằng người dùng mô phỏng**, không phải người dùng thật.
+Không suy diễn kết quả thành hiệu quả sản phẩm hay bằng chứng nhân quả ở người dùng thật.
+
+## Chạy lại
+
+Tại thư mục gốc repository, với stack local đang chạy và .NET 10 SDK:
+
+```powershell
+powershell -NoProfile -File evaluation/run.ps1
+# Chỉ khi cần snapshot mới:
+powershell -NoProfile -File evaluation/run.ps1 -RefreshSnapshot
+```
+
+Nếu container chưa có matplotlib, cài một lần (không sửa Dockerfile):
+
+```powershell
+$env:DOCKER_CONFIG = "$PWD\.docker-local"
+docker exec favi-vector-api python -m pip install --timeout 30 matplotlib==3.10.8
+```
+
+Runner đặt timeout từng process (export 180s, simulator tối đa 7200s), không bật server,
+không ghi DB, không gọi API feed và không stop/down stack. Dùng snapshot có sẵn mặc định.
+Không cần Compose; nếu vận hành stack riêng, dùng binary Compose theo AGENTS/brief.
+Snapshot vector lớn được ignore, giữ local `evaluation/data/snapshot.json`; manifest
+được lưu Git chứa checksum SHA-256, thời điểm xuất, đồng hồ, số bản ghi bị loại và
+độ nhất quán keyword. Cần giữ snapshot để tái lập chính xác khi DB đã thay đổi.
+
+## Dữ liệu và validation gate
+
+Một SELECT PostgreSQL lấy bài, author, URLs, tags, created_at, số Like, tổng reaction,
+comment và trạng thái visibility. Qdrant scroll batch 256 lấy vector thật `posts_demo`.
+Grid và centroid lấy nguyên cache onboarding hiện có, không làm mới cache/ghi Redis.
+Gate kiểm ID duy nhất, vector 512 chiều hữu hạn khác zero, mapping URL/grid, category,
+visibility và keyword consistency >=70% trước khi nhận snapshot. Simulator kiểm checksum
+trước khi chạy. Export không atomic giữa PostgreSQL, Qdrant, Redis.
+
+Category tái kiểm bằng `scripts/seed_images/relabel_posts_catalog.py`: keyword nguồn
+Unsplash + `caption_en`, loại caption sinh từ category; tuyệt đối không suy nhãn từ CLIP.
+Chỉ dùng catalog `eval_eligible` (category có ít nhất 100 ảnh); không khớp keyword bị loại.
+`keyword_match_rate` trong manifest là độ nhất quán quy tắc, không phải độ chính xác
+thị giác độc lập. `logs/C03.final.md` không có tại checkout khi triển khai C30.
+Loại toàn bộ 24 post grid và mọi bài dùng chung bất kỳ URL ảnh với bài grid khỏi tập đánh giá.
+Chỉ bài public, không NSFW/archived/deleted, tác giả không bị ban tại đồng hồ snapshot.
+Cold-start thêm điều kiện author public đúng reader. Không đưa category vào scoring/retrieval.
+
+## Giao thức cố định
+
+- Seed 30, 31, 32; mỗi seed 200 người mới, không follow ai (social source rỗng), 5 phiên,
+  mỗi phiên một trang đầu 20 bài. Người dùng xử lý theo thứ tự cố định.
+- 1–3 category thật, lấy category không hoàn lại theo Zipf mũ 1 trên tên category sắp tăng;
+  weight sở thích theo thứ tự chọn là 1/rank rồi chuẩn hóa.
+- Chọn 6 ảnh grid không hoàn lại với xác suất tỷ lệ weight category thật, epsilon=0.02
+  cho category khác. Thiếu 6 ảnh đúng gu vẫn lấy đủ theo epsilon; số user thiếu ghi CSV.
+  Submit theo thứ tự grid như code thật. Dùng `CreateFromOnboarding` với centroid cache thật.
+  `OnboardingKMeans.Fit` thật cũng được chạy kiểm trên tối đa 3000 vector snapshot cố định;
+  không thay centroid cache bằng kết quả fit lại vì sẽ làm grid khác hệ đang chạy.
+- Like xác suất 0.6 nếu thuộc category thật, 0.05 nếu khác. Biến ngẫu nhiên ghép cặp
+  SHA-256(seed,user,session,postId), độc lập thứ tự RNG tiêu thụ từng phương pháp.
+  Mọi phương pháp có state likes/impressions riêng. Impressions global trên 200 user trong
+  từng method/config/seed, bắt đầu 0; tăng sau mỗi trang. Bài đã Like bị filter ở feed thích nghi.
+- Đồng hồ = max(created_at) snapshot. Bài mới nếu tuổi <48h HOẶC impressions trước hiển thị <50.
+- k-NN cosine chính xác trên catalog snapshot đánh giá; chia TasteCandidates=200 theo weight
+  và largest remainder đúng `TasteCandidateSource`. Retrieval trước filter liked. Exploration=50
+  bài đủ điều kiện mới/ít impression theo created_at giảm rồi ID tăng. SocialCandidates=100
+  được giữ trong cấu hình nhưng trả rỗng vì user mới.
+- Gọi trực tiếp `FeedScorer`, `MmrReranker`, `ReasonBuilder`, `TasteProfile.ApplyLike` thật;
+  alpha=0.2, tau=0.55, lambda=0.7, exploration slots=2, MinSlotsPerCluster=1 mặc định C18.
+  `MmrReranker.maxPages` là tham số dừng sớm tùy chọn, default không đổi; simulator dùng 1.
+  Trang đầu giống hoàn toàn rank toàn pool, được unit test; không đổi công thức/quota.
+
+## Baseline, ablation và quét
+
+Random lấy thứ tự ngẫu nhiên ghép cặp; popularity xếp reaction+2×comment rồi recency/ID.
+Cold-start topic lấy topic từ tags mapping category thật, pool 20/topic và fallback 60,
+gọi `ColdStartRanker` thật. Không có graph provider; giữ nguyên baseline topic không thích nghi
+qua 5 phiên, kể cả pool/Like (chủ ý khác reader thật thoát cold-start sau Like).
+Các baseline không học gu; dùng hồ sơ onboarding ban đầu để đo cluster coverage.
+
+Ablation một centroid = trung bình 6 ảnh, xuyên suốt chỉ một cụm; gọi EMA thật với tau=-1
+để không tạo thêm cụm (alpha giữ nguyên). Không MMR: lambda=1, vẫn giữ quota C18.
+Không chỗ khám phá: slots=0, vẫn giữ nguồn exploration và UCB. Không thực hiện ablation
+“không chia chỗ theo cụm”: API C18 không có cờ tắt quota, MinSlotsPerCluster=0 vẫn chia quota;
+theo quyết định Opus không sửa cơ chế chỉ để thêm ablation này.
+
+Quét alpha={0.1,0.2,0.3} × tau={0.45,0.55,0.65}, lambda=0.7; quét lambda={0.5,0.7,0.9}
+tại alpha=0.2,tau=0.55. Chạy cùng scenario/like variates cho mọi cấu hình, không chọn seed đẹp.
+
+## Metric và đầu ra
+
+P@20 = số bài relevant /20, kể cả trang thiếu. nDCG nhị phân với discount 1/log2(rank+1),
+IDCG dựa trên số bài relevant còn eligible, tối đa 20; IDCG=0 trả 0. Category coverage =
+số category trên trang / số category trong catalog đánh giá. Cluster coverage = số cụm
+có bài trên trang / số cụm hồ sơ, gán theo cosine lớn nhất (kể cả bài baseline/explore).
+New rate = số bài mới trên trang /20. Trung bình 1000 user-session trong từng seed, sau đó
+mean ± sample std (ddof=1) của ba seed. CSV giữ đầy đủ precision; bảng/PNG làm tròn.
+
+Xoá: hồ sơ ban đầu có >1 cụm, chọn cụm đầu theo thứ tự onboarding; cố định membership bài
+theo centroid trước xóa. So trang trước/sau trên pool/counts không đổi, không Like xen giữa.
+Reduction=100×(before−after)/before, before=0 hoặc chỉ 1 cụm ghi N/A qua số user loại.
+Báo mean reduction user hợp lệ từng seed và mục tiêu >=80%, không ép kết quả đạt.
+Khoá cụm đầu, chạy 5 phiên Like; drift centroid = 1−cos và drift weight phải bằng 0.
+Vector bằng từng phần tử được ghi drift 0 chính xác để tránh sai số cosine.
+Locked share trước/sau là tỷ lệ membership cố định của cụm khóa trong top-20,
+đo lại trên cùng pool không lọc Like và impressions=0 để cô lập thay đổi hồ sơ.
+
+`evaluation/results/`: main_results.csv, ablation.csv, sweep_alpha_tau.csv, sweep_lambda.csv,
+edit_compliance.csv, seed_results.csv; baseline.png, alpha_tau.png, lambda.png.
+Hình: [baseline/full](../../evaluation/results/baseline.png),
+[alpha × tau](../../evaluation/results/alpha_tau.png), [MMR lambda](../../evaluation/results/lambda.png).
+Không báo latency vì chạy offline song song không đại diện latency HTTP/production.
+`plot.py` kiểm 57 hàng seed, đủ ba seed, metric hữu hạn [0,1] và sinh bảng trực tiếp từ CSV.
+
+<!-- RESULTS START -->
+
+Snapshot: 3145 bài hợp lệ, 3121 bài sau loại grid; keyword consistency=100.00%; clock=2026-12-12T14:27:05.103148+00:00.
+
+| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | New rate |
+|---|---:|---:|---:|---:|---:|
+| cold_start | 0.8241 ± 0.0169 | 0.8106 ± 0.0168 | 0.3360 ± 0.0029 | 0.7266 ± 0.0140 | 0.2207 ± 0.0101 |
+| full | 0.4577 ± 0.0196 | 0.4443 ± 0.0199 | 0.6957 ± 0.0104 | 1.0000 ± 0.0000 | 0.9778 ± 0.0036 |
+| popularity | 0.1138 ± 0.0103 | 0.1069 ± 0.0106 | 0.8821 ± 0.0035 | 0.6780 ± 0.0098 | 0.1350 ± 0.0035 |
+| random | 0.2522 ± 0.0110 | 0.2515 ± 0.0115 | 0.9294 ± 0.0018 | 0.8896 ± 0.0038 | 1.0000 ± 0.0000 |
+
+Ablation:
+
+| Method | P@20 | nDCG@20 | Category coverage | Cluster coverage | New rate |
+|---|---:|---:|---:|---:|---:|
+| no_exploration_slots | 0.4694 ± 0.0211 | 0.4660 ± 0.0211 | 0.6635 ± 0.0080 | 1.0000 ± 0.0000 | 0.9637 ± 0.0031 |
+| no_mmr | 0.4666 ± 0.0164 | 0.4619 ± 0.0136 | 0.6465 ± 0.0076 | 1.0000 ± 0.0000 | 0.9669 ± 0.0057 |
+| one_centroid | 0.5247 ± 0.0173 | 0.5175 ± 0.0169 | 0.6663 ± 0.0099 | 1.0000 ± 0.0000 | 0.9956 ± 0.0003 |
+
+Edit compliance (per seed):
+
+| Seed | Valid deletion users | N/A | Reduction % | >=80% | Centroid drift | Weight drift | Locked share before | After |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| 30 | 200 | 0 | 96.688095238095229 | True | 0 | 0 | 0.22149999999999967 | 0.2197499999999997 |
+| 31 | 200 | 0 | 94.588095238095249 | True | 0 | 0 | 0.2247499999999997 | 0.22524999999999962 |
+| 32 | 200 | 0 | 94.527976190476195 | True | 0 | 0 | 0.24449999999999983 | 0.24424999999999975 |
+
+Edit mean ± sample std across three seeds:
+
+- delete_reduction_percent: 95.2681 ± 1.2302
+- locked_centroid_drift: 0.0000 ± 0.0000
+- locked_weight_drift: 0.0000 ± 0.0000
+- locked_share_before: 0.2302 ± 0.0124
+- locked_share_after: 0.2297 ± 0.0129
+
+Onboarding shortage users (mean ± sample std): cold_start=128.67 ± 8.74, full=128.67 ± 8.74, popularity=128.67 ± 8.74, random=128.67 ± 8.74.
+
+Diễn giải từ CSV: full P@20=0.4577; random=0.2522; popularity=0.1138; cold_start=0.8241; one_centroid=0.5247. Các giá trị này không chứng minh full tối ưu precision. Category coverage full / bỏ MMR / bỏ chỗ khám phá: 0.6957 / 0.6465 / 0.6635.
+
+Quét alpha × tau: P@20 mean từ 0.4545 đến 0.4584; không coi khác biệt nhỏ này là có ý nghĩa thống kê. Quét lambda 0.5 → 0.9: P@20 0.4485 → 0.4643, category coverage 0.7191 → 0.6650.
+
+<!-- RESULTS END -->
+
+## Diễn giải và giới hạn
+
+Cluster coverage=1 của một centroid là trường hợp mẫu số bằng 1, không chứng minh
+đa sở thích tốt. Cold-start biết topic thật và lặp lại baseline tĩnh qua 5 phiên
+theo giao thức; lợi thế đo được không đồng nghĩa vượt trội trên người dùng thật.
+
+Đọc baseline/full và ablation cùng độ lệch giữa seed, không coi chênh lệch nhỏ là có ý nghĩa
+thống kê. Coverage cao có thể đi cùng precision thấp. Xóa centroid không cấm category;
+việc bài còn gần các cụm khác hoặc thuộc exploration có thể làm giảm tuân thủ dưới 80%.
+Khóa giữ centroid/weight, không đảm bảo tỷ lệ bài của cụm khóa trong feed bất biến.
+
+Nhãn keyword có nhiễu; caption cũng tham gia embedding tạo tương quan với relevance.
+Onboarding grid 24 ảnh có thể thiếu category, thống kê shortage cho thấy giới hạn đó.
+Mô hình Like đơn giản, không dislike/skip/dwell time, user mới không follow, không phản ánh
+user cũ. Impressions ban đầu 0 có thể khiến new rate gần 1 theo nhánh <50, không chứng minh
+phân phối nội dung mới theo thời gian tốt. Exact k-NN khác Qdrant ANN; dùng catalog đã lọc
+đánh giá thay vì toàn bộ kho và snapshot đa dịch vụ không atomic. Centroid/UUID/timestamps
+domain mới có thể khác giữa lần chạy nhưng không dùng để seed/tie-break kết quả.
+
+## Kiểm tra và rollback
+
+```powershell
+dotnet test Favi-BE/Favi-BE.UnitTests --filter FullyQualifiedName~EvaluationMetrics
+dotnet test Favi-BE/Favi-BE.sln
+```
+
+Metric tests dùng ví dụ tay, trang thiếu, IDCG=0; thêm test dừng MMR không đổi trang đầu.
+Kiểm chứng C30 ngày 13/12/2026: 3 test EvaluationMetrics pass; toàn solution
+72 unit tests + 67 architecture tests pass, không fail/skip. Cảnh báo SignalR
+NU1903 và xung đột phiên bản EF hiện có được ghi nhận, không đổi dependency ngoài scope.
+Hai lần chạy đầy đủ trên cùng snapshot cho SHA-256 trùng khớp ở cả 6 CSV;
+ba PNG đã được kiểm trực quan. Snapshot 21.48 MB được giữ local và ignore khỏi Git.
+Rollback bằng revert commit C30, không migration, không thay dữ liệu hay key.

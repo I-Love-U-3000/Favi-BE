@@ -1,0 +1,40 @@
+{
+  "exported_at": "2026-12-12T23:46:14.091792+00:00",
+  "clock": "2026-12-12T14:27:05.103148+00:00",
+  "sha256": "4d7f8f1d72703ba601697cee8ca09cbbae59c51c91cd3d48f05954827ef51440",
+  "catalog_sha256": "b03491ee0694d4612ccc67f9ecb6e2aa9b2699645205947e54f9d44a7b182dd8",
+  "keyword_match_rate": 1.0,
+  "total_posts": 4900,
+  "snapshot_posts": 3145,
+  "excluded": {
+    "unlabelled": 1691,
+    "missing_vector": 0,
+    "invisible": 64
+  },
+  "grid_images": 24,
+  "snapshot_atomic": false,
+  "social_candidates": 0,
+  "initial_impressions": 0,
+  "evaluation_posts": 3121,
+  "protocol": {
+    "seeds": [
+      30,
+      31,
+      32
+    ],
+    "users": 200,
+    "sessions": 5,
+    "page_size": 20,
+    "taste_candidates": 200,
+    "social_candidates": 100,
+    "exploration_candidates": 50,
+    "alpha": 0.2,
+    "tau": 0.55,
+    "mmr_lambda": 0.7,
+    "exploration_slots": 2,
+    "min_slots_per_cluster": 1,
+    "like_relevant": 0.6,
+    "like_other": 0.05,
+    "onboarding_epsilon": 0.02
+  }
+}

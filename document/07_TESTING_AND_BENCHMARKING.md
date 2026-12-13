@@ -1,5 +1,11 @@
 # 07 — Testing, Performance & Benchmarking Strategy (Favi-BE)
 
+C30 offline K3 simulation: [evaluation protocol and generated results](evaluation/README.md).
+Run `powershell -NoProfile -File evaluation/run.ps1` from repository root for the frozen
+snapshot, three seeds, real C# ranking/EMA, baselines, ablations, parameter sweeps,
+edit compliance, CSV and PNG reports. This is mechanism validation with simulated users,
+not a real-user effectiveness study. Metric unit tests are `EvaluationMetricsTests`.
+
 This document specifies the comprehensive multi-tier testing strategy for the **Favi Backend (Favi-BE)** platform: spanning architecture verification tests (`ArchitectureTests`), functional suites (Smoke, Functional, Sanity), to high-throughput load, stress, spike, and soak testing executed via **k6**, correlated in real time with **Prometheus & Grafana**.
 
 ---

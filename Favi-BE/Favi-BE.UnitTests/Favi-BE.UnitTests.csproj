@@ -22,6 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\tools\Favi-BE.Evaluation\Favi-BE.Evaluation.csproj" />
     <ProjectReference Include="..\Favi-BE.API\Favi-BE.API.csproj" />
     <ProjectReference Include="..\Favi-BE.Modules.ContentDiscovery\Favi-BE.Modules.ContentDiscovery.csproj" />
     <ProjectReference Include="..\Favi-BE.BuildingBlocks\Favi-BE.BuildingBlocks.csproj" />

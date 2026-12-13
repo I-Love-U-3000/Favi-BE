@@ -1,0 +1,4 @@
+data/posts.json
+data/grid.json
+data/snapshot.json
+!results/*.csv

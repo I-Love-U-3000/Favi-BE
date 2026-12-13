@@ -3,13 +3,14 @@
 public sealed class MmrReranker
 {
     public IReadOnlyList<ScoredCandidate> Rank(IReadOnlyList<ScoredCandidate> scored, double lambda,
-        int pageSize, int explorationSlots, int minSlotsPerCluster = 1)
+        int pageSize, int explorationSlots, int minSlotsPerCluster = 1, int maxPages = int.MaxValue)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPages);
         var remaining = scored.ToList();
         var selected = new List<ScoredCandidate>();
         var redundancy = remaining.ToDictionary(p => p.Candidate.Id, _ => double.NegativeInfinity);
-        while (remaining.Count > 0)
+        while (remaining.Count > 0 && (long)selected.Count < (long)pageSize * maxPages)
         {
             var size = Math.Min(pageSize, remaining.Count);
             var explore = Math.Min(Math.Clamp(explorationSlots, 0, size), remaining.Count(p => p.Candidate.Exploration));

@@ -1,5 +1,9 @@
 # 10 — TasteProfile và feed theo K2
 
+C30: [giao thức đánh giá offline K3](evaluation/README.md) tái dùng scorer, quota MMR,
+onboarding và EMA thật. `MmrReranker.Rank` có `maxPages` tùy chọn (mặc định `int.MaxValue`)
+để simulator dừng sau trang đầu, giữ nguyên mọi caller và kết quả production.
+
 ## Phạm vi C11–C12 và ranh giới module
 
 C11 triển khai aggregate, repository, EF mapping và migration. C12 triển khai
