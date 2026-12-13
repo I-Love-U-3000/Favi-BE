@@ -184,6 +184,61 @@ public sealed class TasteEditorTests
         Assert.Contains("TASTE_UNAVAILABLE", System.Text.Json.JsonSerializer.Serialize(unavailable.Value));
     }
 
+    [Fact]
+    public async Task PublicPostFromFollowersOnlyAuthor_IsVisibleToNonFollower_WhilePrivateAndFollowersPostsAreRejected()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var viewer = new Profile { Id = Guid.NewGuid(), Username = "viewer" };
+        var author = new Profile { Id = Guid.NewGuid(), Username = "followers-author", PrivacyLevel = PrivacyLevel.Followers };
+        db.Profiles.AddRange(viewer, author);
+        var publicPost = new Post
+        {
+            Id = Guid.NewGuid(), Profile = author, ProfileId = author.Id, Privacy = PrivacyLevel.Public,
+            CreatedAt = DateTime.UtcNow,
+            PostMedias = [new PostMedia { Id = Guid.NewGuid(), Url = "/seed-assets/pub.jpg", Format = "jpg", PublicId = "pub" }]
+        };
+        var followersPost = new Post
+        {
+            Id = Guid.NewGuid(), Profile = author, ProfileId = author.Id, Privacy = PrivacyLevel.Followers,
+            CreatedAt = DateTime.UtcNow,
+            PostMedias = [new PostMedia { Id = Guid.NewGuid(), Url = "/seed-assets/fol.jpg", Format = "jpg", PublicId = "fol" }]
+        };
+        var privatePost = new Post
+        {
+            Id = Guid.NewGuid(), Profile = author, ProfileId = author.Id, Privacy = PrivacyLevel.Private,
+            CreatedAt = DateTime.UtcNow,
+            PostMedias = [new PostMedia { Id = Guid.NewGuid(), Url = "/seed-assets/prv.jpg", Format = "jpg", PublicId = "prv" }]
+        };
+        db.Posts.AddRange(publicPost, followersPost, privatePost);
+        await db.SaveChangesAsync();
+
+        using var http = new HttpClient(new VectorHttp([publicPost.Id])) { BaseAddress = new Uri("http://vector") };
+        using var repositories = new ServiceCollection().AddSingleton(db).AddContentDiscoveryModule().BuildServiceProvider();
+        var repository = repositories.GetRequiredService<ITasteProfileRepository>();
+        var editor = new TasteEditor(db, repository, new TasteCandidateSource(http), http,
+            Microsoft.Extensions.Options.Options.Create(new TasteLikeOptions { Alpha = .4, Tau = .7 }));
+        var services = new ServiceCollection().AddSingleton<ITasteEditor>(editor);
+        services.AddMediatR(c => c.RegisterServicesFromAssembly(typeof(TasteProfileQuery).Assembly));
+        using var provider = services.BuildServiceProvider();
+        var controller = new TasteProfileController(provider.GetRequiredService<IMediator>())
+        {
+            ControllerContext = new()
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, viewer.Id.ToString())], "test"))
+                }
+            }
+        };
+
+        Assert.Equal(400, (await controller.Images(new([followersPost.Id]), default) as ObjectResult)!.StatusCode);
+        Assert.Equal(400, (await controller.Images(new([privatePost.Id]), default) as ObjectResult)!.StatusCode);
+        Assert.Equal(200, (await controller.Images(new([publicPost.Id]), default) as ObjectResult)!.StatusCode);
+        var match = Assert.IsType<TasteMatchView>(Assert.IsType<OkObjectResult>(await controller.Match(new([publicPost.Id]), default)).Value);
+        Assert.NotNull(match.ClusterId);
+    }
+
     private sealed class FailingEditor : ITasteEditor
     {
         public Task<TasteMatchView> MatchAsync(Guid userId, Guid[]? postIds, CancellationToken ct) => throw new HttpRequestException();

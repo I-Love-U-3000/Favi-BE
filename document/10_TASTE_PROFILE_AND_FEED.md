@@ -207,10 +207,11 @@ Không thay schema, không thêm migration, không thay key/model/category hay f
   collection có ít hơn ba ảnh khả dụng thì trả số ảnh thực có. Giới hạn exclusion
   của C10 là 10000: vượt giới hạn khi chưa đủ ba ảnh trả 503, không trả ảnh giả.
   Không cache profile/representatives nên xóa cụm được phản ánh ngay lần GET sau.
-- Quyền ảnh cho GET/from-images: ảnh jpg/jpeg/png/webp/gif/avif; không archived,
-  soft-deleted hoặc NSFW; tác giả/viewer không bị ban còn hiệu lực. Chủ bài có
-  thể xem bài riêng; user khác cần quyền ở cả profile và post (Public, hoặc
-  Followers khi đang follow). Giữ URL `/seed-assets/` tương đối, không ghép host.
+- Quyền ảnh cho GET/from-images: ảnh jpg/jpeg/png/webp/gif/avif; không NSFW;
+  tác giả/viewer không bị ban còn hiệu lực. Chủ bài có thể xem bài riêng (kể cả
+  archived/soft-deleted); user khác xét theo quyền post (`Post.Privacy` là Public,
+  hoặc Followers khi đang follow, khớp `PrivacyGuard.CanViewPostAsync`, không đòi
+  `Profile.PrivacyLevel`). Giữ URL `/seed-assets/` tương đối, không ghép host.
 - DELETE: chỉ tìm cụm trong profile của JWT, kể cả cụm khóa; cụm cuối trả 409
   TASTE_LAST_CLUSTER. Chuẩn hóa weight phần còn lại, EF xóa orphan trong transaction.
   Chỉ chấp nhận JSON hoặc request không Content-Type; form Content-Type bị từ chối

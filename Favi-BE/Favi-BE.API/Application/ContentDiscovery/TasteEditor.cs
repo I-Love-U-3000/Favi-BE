@@ -19,16 +19,14 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
     private Task<Dictionary<Guid, string>> VisibleImagesAsync(Guid userId, Guid[] ids, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        return db.Posts.AsNoTracking().Where(p => ids.Contains(p.Id) && !p.IsArchived &&
-                p.DeletedDayExpiredAt == null && !p.IsNSFW &&
+        return db.Posts.AsNoTracking().Where(p => ids.Contains(p.Id) &&
+                ((!p.IsArchived && p.DeletedDayExpiredAt == null) || p.ProfileId == userId) && !p.IsNSFW &&
                 (!p.Profile.IsBanned || (p.Profile.BannedUntil != null && p.Profile.BannedUntil <= now)) &&
                 db.Profiles.Any(v => v.Id == userId && (!v.IsBanned || (v.BannedUntil != null && v.BannedUntil <= now))) &&
                 (p.ProfileId == userId ||
-                    ((p.Profile.PrivacyLevel == PrivacyLevel.Public ||
-                        (p.Profile.PrivacyLevel == PrivacyLevel.Followers &&
-                         db.Follows.Any(f => f.FollowerId == userId && f.FolloweeId == p.ProfileId))) &&
-                     (p.Privacy == PrivacyLevel.Public || (p.Privacy == PrivacyLevel.Followers &&
-                         db.Follows.Any(f => f.FollowerId == userId && f.FolloweeId == p.ProfileId))))) &&
+                    p.Privacy == PrivacyLevel.Public ||
+                    (p.Privacy == PrivacyLevel.Followers &&
+                     db.Follows.Any(f => f.FollowerId == userId && f.FolloweeId == p.ProfileId))) &&
                 p.PostMedias.Any(m => new[] { "jpg", "jpeg", "png", "webp", "gif", "avif" }.Contains(m.Format.ToLower())))
             .Select(p => new { p.Id, Url = p.PostMedias.Where(m => new[] { "jpg", "jpeg", "png", "webp", "gif", "avif" }.Contains(m.Format.ToLower()))
                 .OrderBy(m => m.Position).Select(m => m.Url).First() })
