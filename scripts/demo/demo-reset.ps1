@@ -181,142 +181,251 @@ if (-not $hasFailure) {
         $selected1 = @($catIndices | Select-Object -First 3)
         $selected2 = @($coffeeIndices | Select-Object -First 3)
 
-        if ($selected1.Count -eq 0 -or $selected2.Count -eq 0) {
-            # Compute cosine similarity with mountain posts via Qdrant embeddings so Like(mountain) creates a NEW cluster (cos < 0.55)
-            $allTileIds = @($tiles | ForEach-Object { $_.postId })
-            $allMtnIds = @($mtnPosts | ForEach-Object { $_.id })
-            $chosenMtnId = if ($mtnCount -gt 0) { $mtnPosts[0].id } else { $null }
-            if ($mtnCount -gt 0) {
-                $qBody = @{ ids = @($allTileIds + $allMtnIds); with_vector = $true; with_payload = $false } | ConvertTo-Json
-                $qResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points" -Method Post -ContentType "application/json" -Body $qBody
-                $vecMap = @{}
-                foreach ($pt in $qResp.result) {
-                    $vecMap["$($pt.id)"] = [double[]]$pt.vector
-                }
+        function Get-Cosine([double[]]$a, [double[]]$b) {
+            if ($null -eq $a -or $null -eq $b -or $a.Length -ne $b.Length -or $a.Length -lt 10) {
+                throw "Invalid vector lengths for cosine: a=$($a.Length), b=$($b.Length)"
+            }
+            $dot = 0.0; $na = 0.0; $nb = 0.0
+            for ($k = 0; $k -lt $a.Length; $k++) {
+                $dot += $a[$k] * $b[$k]
+                $na += $a[$k] * $a[$k]
+                $nb += $b[$k] * $b[$k]
+            }
+            if ($na -eq 0 -or $nb -eq 0) { return 0.0 }
+            return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
+        }
 
-                function Get-Cosine([double[]]$a, [double[]]$b) {
-                    if ($null -eq $a -or $null -eq $b -or $a.Length -ne $b.Length -or $a.Length -lt 10) {
-                        throw "Invalid vector lengths for cosine: a=$($a.Length), b=$($b.Length)"
-                    }
-                    $dot = 0.0; $na = 0.0; $nb = 0.0
-                    for ($k = 0; $k -lt $a.Length; $k++) {
-                        $dot += $a[$k] * $b[$k]
-                        $na += $a[$k] * $a[$k]
-                        $nb += $b[$k] * $b[$k]
-                    }
-                    if ($na -eq 0 -or $nb -eq 0) { return 0.0 }
-                    return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
-                }
+        function Get-Centroid([object[]]$vecs) {
+            $dim = $vecs[0].Length
+            $sum = New-Object double[] $dim
+            foreach ($v in $vecs) {
+                for ($k = 0; $k -lt $dim; $k++) { $sum[$k] += $v[$k] }
+            }
+            $norm = 0.0
+            for ($k = 0; $k -lt $dim; $k++) { $norm += $sum[$k] * $sum[$k] }
+            $norm = [Math]::Sqrt($norm)
+            if ($norm -gt 0) {
+                for ($k = 0; $k -lt $dim; $k++) { $sum[$k] /= $norm }
+            }
+            return ,$sum
+        }
 
-                function Get-Centroid([object[]]$vecs) {
-                    $dim = $vecs[0].Length
-                    $sum = New-Object double[] $dim
-                    foreach ($v in $vecs) {
-                        for ($k = 0; $k -lt $dim; $k++) { $sum[$k] += $v[$k] }
-                    }
-                    $norm = 0.0
-                    for ($k = 0; $k -lt $dim; $k++) { $norm += $sum[$k] * $sum[$k] }
-                    $norm = [Math]::Sqrt($norm)
-                    if ($norm -gt 0) {
-                        for ($k = 0; $k -lt $dim; $k++) { $sum[$k] /= $norm }
-                    }
-                    return ,$sum
-                }
-
-                $bestCombo = $null
-                foreach ($mp in $mtnPosts) {
-                    $candMtnId = "$($mp.id)"
-                    if (-not $vecMap.ContainsKey($candMtnId)) { continue }
-                    $mtnVec = $vecMap[$candMtnId]
-                    $allScored = @()
-                    for ($i = 0; $i -lt $tiles.Count; $i++) {
-                        $postId = "$($tiles[$i].postId)"
-                        if ($vecMap.ContainsKey($postId)) {
-                            $cosMtn = Get-Cosine $vecMap[$postId] $mtnVec
-                            $allScored += [PSCustomObject]@{ Index = ($i + 1); PostId = $postId; Vec = $vecMap[$postId]; CosMtn = $cosMtn }
-                        }
-                    }
-                    if ($allScored.Count -lt 6) { continue }
-                    $byMtn = @($allScored | Sort-Object CosMtn)
-                    $g1 = @($byMtn[0], $byMtn[1], $byMtn[2])
-                    $g1Vecs = New-Object 'System.Collections.Generic.List[double[]]'
-                    foreach ($item in $g1) { $g1Vecs.Add($item.Vec) }
-                    $c1 = Get-Centroid $g1Vecs.ToArray()
-                    $cosC1Mtn = Get-Cosine $c1 $mtnVec
-
-                    $g2 = @($byMtn[3], $byMtn[4], $byMtn[5])
-                    $g2Vecs = New-Object 'System.Collections.Generic.List[double[]]'
-                    foreach ($item in $g2) { $g2Vecs.Add($item.Vec) }
-                    $c2 = Get-Centroid $g2Vecs.ToArray()
-                    $cosC2Mtn = Get-Cosine $c2 $mtnVec
-
-                    $maxCos = [Math]::Max($cosC1Mtn, $cosC2Mtn)
-                    if ($null -eq $bestCombo -or $maxCos -lt $bestCombo.MaxCos) {
-                        $bestCombo = [PSCustomObject]@{
-                            MtnId = $candMtnId; G1 = $g1; G2 = $g2
-                            Cos1 = $cosC1Mtn; Cos2 = $cosC2Mtn; MaxCos = $maxCos
-                        }
-                    }
-                    if ($maxCos -lt 0.50) { break }
-                }
-
-                $verified = $false
-                $verifyDetail = "not_verified"
-                if ($null -ne $bestCombo) {
-                    $chosenMtnId = $bestCombo.MtnId
-                    $g1 = $bestCombo.G1
-                    $g2 = $bestCombo.G2
-                    $cosC1Mtn = $bestCombo.Cos1
-                    $cosC2Mtn = $bestCombo.Cos2
-                    $selected1 = @($g1 | ForEach-Object { $_.Index })
-                    $selected2 = @($g2 | ForEach-Object { $_.Index })
-                    $topic1Name = ("nhóm 1 (cos_mtn={0:N3})" -f $cosC1Mtn)
-                    $topic2Name = ("nhóm 2 (cos_mtn={0:N3})" -f $cosC2Mtn)
-
-                    # Verify with real API using a temp account
-                    $vSuffix = -join (1..3 | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
-                    $vUser = "demov$vSuffix"
-                    $vRegBody = @{
-                        email = "$vUser@demo.local"
-                        password = $password
-                        username = $vUser
-                        displayName = "Verify $vSuffix"
-                    } | ConvertTo-Json
-                    $vReg = Invoke-RestMethod -Uri "http://localhost:5000/api/auth/register" -Method Post -ContentType "application/json" -Body $vRegBody
-
-                    $selPostIds = @($g1 | ForEach-Object { $_.PostId }) + @($g2 | ForEach-Object { $_.PostId })
-                    $onbBody = @{ postIds = $selPostIds } | ConvertTo-Json
-                    $onbHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
-                    Invoke-RestMethod -Uri "http://localhost:5000/api/taste/onboarding" -Method Post -Headers $onbHeaders -ContentType "application/json" -Body $onbBody | Out-Null
-                    $likeHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
-                    Invoke-RestMethod -Uri "http://localhost:5000/api/posts/$chosenMtnId/reactions?type=Like" -Method Post -Headers $likeHeaders | Out-Null
-
-                    $vHeaders = @{ Authorization = "Bearer $($vReg.accessToken)" }
-                    $clusterCount = 0
-                    $pollDeadline = (Get-Date).AddSeconds(15)
-                    while ((Get-Date) -lt $pollDeadline) {
-                        Start-Sleep -Milliseconds 1500
-                        $prof = Invoke-RestMethod -Uri "http://localhost:5000/api/taste/profile" -Method Get -Headers $vHeaders
-                        $clusterCount = @($prof.clusters).Count
-                        if ($clusterCount -ge 3) {
-                            $verified = $true
-                            $verifyDetail = "verified: 3 clusters after mountain like"
-                            Write-Host "[demo-reset] $verifyDetail (mtn=$chosenMtnId, cos1=$($cosC1Mtn.ToString('N3')), cos2=$($cosC2Mtn.ToString('N3')))"
-                            break
-                        }
+        # Search candidate posts from topics different from nature/animals
+        $candQueries = @("neon city night", "food dish", "car street", "portrait", "architecture building", "coffee cup", "flower", "space", "underwater", "anime", "sunset")
+        $candMap = @{}
+        foreach ($cq in $candQueries) {
+            $cBody = @{ query = $cq; page = 1; pageSize = 20 } | ConvertTo-Json
+            $cResp = Invoke-RestMethod -Uri "http://localhost:5000/api/search/semantic" -Method Post -Headers $headers -ContentType "application/json" -Body $cBody
+            $cPosts = @($cResp.posts)
+            if ($cPosts.Count -eq 0 -and $null -ne $cResp.data) { $cPosts = @($cResp.data) }
+            foreach ($cp in $cPosts) {
+                $cid = "$($cp.id)"
+                if (-not [string]::IsNullOrWhiteSpace($cid) -and -not $candMap.ContainsKey($cid)) {
+                    $candMap[$cid] = [PSCustomObject]@{
+                        Id = $cid
+                        Topic = $cq
+                        Caption = "$($cp.caption)"
                     }
                 }
             }
+        }
 
+        $allTileIds = @($tiles | ForEach-Object { "$($_.postId)" })
+        $allFetchIds = @($candMap.Keys) + @($allTileIds) | Select-Object -Unique
+        $qBody = @{ ids = @($allFetchIds); with_vector = $true; with_payload = $false } | ConvertTo-Json
+        $qResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points" -Method Post -ContentType "application/json" -Body $qBody
+        $vecMap = @{}
+        foreach ($pt in $qResp.result) {
+            $vecMap["$($pt.id)"] = [double[]]$pt.vector
+        }
+
+        if ($selected1.Count -lt 3 -or $selected2.Count -lt 3) {
+            # Pick 6 onboarding tiles tightly clustered around tiles[0] so other topics have cos < 0.50
+            $anchorId = "$($tiles[0].postId)"
+            if ($vecMap.ContainsKey($anchorId)) {
+                $aVec = $vecMap[$anchorId]
+                $allScored = @()
+                for ($i = 0; $i -lt $tiles.Count; $i++) {
+                    $tilePid = "$($tiles[$i].postId)"
+                    if ($vecMap.ContainsKey($tilePid)) {
+                        $cos = Get-Cosine $vecMap[$tilePid] $aVec
+                        $allScored += [PSCustomObject]@{ Index = ($i + 1); PostId = $tilePid; Cos = $cos }
+                    }
+                }
+                if ($allScored.Count -ge 6) {
+                    $byCos = @($allScored | Sort-Object Cos -Descending)
+                    $selected1 = @($byCos[0..2] | ForEach-Object { $_.Index })
+                    $selected2 = @($byCos[3..5] | ForEach-Object { $_.Index })
+                    $topic1Name = "nhóm 1"
+                    $topic2Name = "nhóm 2"
+                }
+            }
+            if ($selected1.Count -lt 3 -or $selected2.Count -lt 3) {
+                $topic1Name = "nhóm 1"
+                $topic2Name = "nhóm 2"
+                $selected1 = @(1, 2, 3)
+                $selected2 = @(4, 5, 6)
+            }
             Write-Host "[demo-reset] Grid topic substitution -> Topic1='$topic1Name' ($($selected1 -join ',')), Topic2='$topic2Name' ($($selected2 -join ','))"
+        }
+
+        # Verify with real API using a temp account
+        $verified = $false
+        $verifyDetail = "not_verified"
+        $chosenLikeId = ""
+        $chosenLikeTopic = ""
+        $chosenLikeCaption = ""
+        $chosenLikeMaxCos = 0.0
+
+        $vSuffix = -join (1..3 | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
+        $vUser = "demov$vSuffix"
+        $vRegBody = @{
+            email = "$vUser@demo.local"
+            password = $password
+            username = $vUser
+            displayName = "Verify $vSuffix"
+        } | ConvertTo-Json
+        $vReg = Invoke-RestMethod -Uri "http://localhost:5000/api/auth/register" -Method Post -ContentType "application/json" -Body $vRegBody
+        $vHeaders = @{ Authorization = "Bearer $($vReg.accessToken)" }
+
+        $selPostIds = @()
+        foreach ($idx in ($selected1 + $selected2)) {
+            $selPostIds += "$($tiles[$idx - 1].postId)"
+        }
+        $onbBody = @{ postIds = $selPostIds } | ConvertTo-Json
+        $onbHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
+        Invoke-RestMethod -Uri "http://localhost:5000/api/taste/onboarding" -Method Post -Headers $onbHeaders -ContentType "application/json" -Body $onbBody | Out-Null
+
+        $prof0 = Invoke-RestMethod -Uri "http://localhost:5000/api/taste/profile" -Method Get -Headers $vHeaders
+        $n0 = @($prof0.clusters).Count
+        Write-Host "[demo-reset] Temp account $vUser onboarding created $n0 clusters"
+
+        # Collect representative post IDs from clusters to compute centroids if needed
+        $repIds = New-Object System.Collections.Generic.List[string]
+        foreach ($cl in $prof0.clusters) {
+            if ($null -ne $cl.representativePostIds) {
+                foreach ($rid in $cl.representativePostIds) { $repIds.Add("$rid") }
+            }
+            elseif ($null -ne $cl.samplePostIds) {
+                foreach ($rid in $cl.samplePostIds) { $repIds.Add("$rid") }
+            }
+        }
+        $missingRepIds = @($repIds | Where-Object { -not $vecMap.ContainsKey($_) } | Select-Object -Unique)
+        if ($missingRepIds.Count -gt 0) {
+            $qRepBody = @{ ids = @($missingRepIds); with_vector = $true; with_payload = $false } | ConvertTo-Json
+            $qRepResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points" -Method Post -ContentType "application/json" -Body $qRepBody
+            foreach ($pt in $qRepResp.result) {
+                $vecMap["$($pt.id)"] = [double[]]$pt.vector
+            }
+        }
+
+        # Build cluster centroids
+        $centroids = New-Object 'System.Collections.Generic.List[double[]]'
+        foreach ($cl in $prof0.clusters) {
+            if ($null -ne $cl.centroid -and $cl.centroid.Count -gt 10) {
+                $centroids.Add([double[]]$cl.centroid)
+            }
+            else {
+                $clVecs = New-Object 'System.Collections.Generic.List[double[]]'
+                $rids = if ($null -ne $cl.representativePostIds) { $cl.representativePostIds } elseif ($null -ne $cl.samplePostIds) { $cl.samplePostIds } else { @() }
+                foreach ($rid in $rids) {
+                    if ($vecMap.ContainsKey("$rid")) { $clVecs.Add($vecMap["$rid"]) }
+                }
+                if ($clVecs.Count -gt 0) {
+                    $centroids.Add((Get-Centroid $clVecs.ToArray()))
+                }
+            }
+        }
+        if ($centroids.Count -eq 0) {
+            $fallbackVecs = New-Object 'System.Collections.Generic.List[double[]]'
+            foreach ($sid in $selPostIds) {
+                if ($vecMap.ContainsKey($sid)) { $fallbackVecs.Add($vecMap[$sid]) }
+            }
+            if ($fallbackVecs.Count -gt 0) { $centroids.Add((Get-Centroid $fallbackVecs.ToArray())) }
+        }
+
+        # Score candidates by max cosine to all cluster centroids, prefer < 0.50 (fallback < 0.54)
+        $allScoredCands = @()
+        foreach ($cid in $candMap.Keys) {
+            if (-not $vecMap.ContainsKey($cid)) { continue }
+            $cVec = $vecMap[$cid]
+            $maxCos = -1.0
+            foreach ($cent in $centroids) {
+                $cos = Get-Cosine $cVec $cent
+                if ($cos -gt $maxCos) { $maxCos = $cos }
+            }
+            $allScoredCands += [PSCustomObject]@{
+                Id = $cid
+                Topic = $candMap[$cid].Topic
+                Caption = $candMap[$cid].Caption
+                MaxCos = $maxCos
+            }
+        }
+        $scoredCands = @($allScoredCands | Where-Object { $_.MaxCos -lt 0.50 })
+        if ($scoredCands.Count -eq 0) {
+            # Fallback: scroll 200 points from Qdrant posts_demo to find posts with max_cos < 0.50
+            $scrollBody = @{ limit = 200; with_vector = $true; with_payload = $true } | ConvertTo-Json
+            $scrollResp = Invoke-RestMethod -Uri "http://localhost:6333/collections/posts_demo/points/scroll" -Method Post -ContentType "application/json" -Body $scrollBody
+            foreach ($pt in $scrollResp.result.points) {
+                $cid = "$($pt.id)"
+                if ($selPostIds -contains $cid) { continue }
+                $cVec = [double[]]$pt.vector
+                $maxCos = -1.0
+                foreach ($cent in $centroids) {
+                    $cos = Get-Cosine $cVec $cent
+                    if ($cos -gt $maxCos) { $maxCos = $cos }
+                }
+                if ($maxCos -lt 0.50) {
+                    $cap = if ($null -ne $pt.payload -and $null -ne $pt.payload.caption) { "$($pt.payload.caption)" } else { "qdrant-sample" }
+                    $scoredCands += [PSCustomObject]@{
+                        Id = $cid
+                        Topic = "qdrant-sample"
+                        Caption = $cap
+                        MaxCos = $maxCos
+                    }
+                }
+            }
+        }
+        if ($scoredCands.Count -eq 0) {
+            $scoredCands = @($allScoredCands | Sort-Object MaxCos)
+        }
+        $topCands = @($scoredCands | Sort-Object MaxCos | Select-Object -First 5)
+        $minCosSeen = if ($allScoredCands.Count -gt 0) { ($allScoredCands | Sort-Object MaxCos | Select-Object -First 1).MaxCos.ToString('N3') } else { "N/A" }
+        Write-Host "[demo-reset] Found $($scoredCands.Count) candidates (min_cos=$minCosSeen); testing up to $($topCands.Count)..."
+
+        foreach ($cand in $topCands) {
+            $likeHeaders = @{ Authorization = "Bearer $($vReg.accessToken)"; "Idempotency-Key" = ([guid]::NewGuid().ToString()) }
+            Invoke-RestMethod -Uri "http://localhost:5000/api/posts/$($cand.Id)/reactions?type=Like" -Method Post -Headers $likeHeaders | Out-Null
+
+            $pollDeadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $pollDeadline) {
+                Start-Sleep -Milliseconds 1500
+                $prof = Invoke-RestMethod -Uri "http://localhost:5000/api/taste/profile" -Method Get -Headers $vHeaders
+                $clusterCount = @($prof.clusters).Count
+                if ($clusterCount -eq ($n0 + 1)) {
+                    $verified = $true
+                    $chosenLikeId = $cand.Id
+                    $chosenLikeTopic = $cand.Topic
+                    $chosenLikeCaption = $cand.Caption
+                    $chosenLikeMaxCos = $cand.MaxCos
+                    $verifyDetail = "verified: clusters $n0->$clusterCount after like $chosenLikeId"
+                    Write-Host "[demo-reset] $verifyDetail (topic='$chosenLikeTopic', max_cos=$($chosenLikeMaxCos.ToString('N3')))"
+                    break
+                }
+            }
+            if ($verified) { break }
+            $n0 = @((Invoke-RestMethod -Uri "http://localhost:5000/api/taste/profile" -Method Get -Headers $vHeaders).clusters).Count
         }
 
         $planLines.Add("username=$username")
         $planLines.Add("step1_topic1=$topic1Name | tiles=$($selected1 -join ',')")
         $planLines.Add("step1_topic2=$topic2Name | tiles=$($selected2 -join ',')")
-        if ($mtnCount -gt 0) {
-            $planLines.Add("step2_mountain_post_id=$chosenMtnId")
-            $planLines.Add("step2_mountain_url=http://localhost:3000/vi/posts/$chosenMtnId")
+        if (-not [string]::IsNullOrWhiteSpace($chosenLikeId)) {
+            $planLines.Add("step2_like_post_id=$chosenLikeId")
+            $planLines.Add("step2_like_url=http://localhost:3000/vi/posts/$chosenLikeId")
+            $planLines.Add("step2_like_topic=$chosenLikeTopic")
+            $planLines.Add("step2_like_caption=$chosenLikeCaption")
+            $planLines.Add(("step2_like_max_cos={0:N3}" -f $chosenLikeMaxCos))
         }
         $planLines.Add("semantic_neon_city_night_count=$neonCount")
         $planLines.Add("semantic_mountain_count=$mtnCount")
