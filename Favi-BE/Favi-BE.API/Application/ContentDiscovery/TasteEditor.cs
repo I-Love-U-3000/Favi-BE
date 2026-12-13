@@ -5,11 +5,12 @@ using Favi_BE.Modules.ContentDiscovery.Application.Contracts;
 using Favi_BE.Modules.ContentDiscovery.Application.Onboarding;
 using Favi_BE.Modules.ContentDiscovery.Domain.Taste;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Favi_BE.API.Application.ContentDiscovery;
 
 public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profiles,
-    TasteCandidateSource vectors, HttpClient http) : ITasteEditor
+    TasteCandidateSource vectors, HttpClient http, IOptions<TasteLikeOptions> settings) : ITasteEditor
 {
     private sealed record TextEmbedding(float[] Vector);
     private sealed record SearchItem(Guid PostId, double Score);
@@ -78,11 +79,17 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
     {
         Validate(command);
         var profile = await profiles.FindForUpdateAsync(command.UserId, ct);
-        if (command.Edit is TasteEdit.Delete or TasteEdit.Patch)
+        if (command.Edit is TasteEdit.Delete or TasteEdit.Patch or TasteEdit.AddImages)
         {
             if (profile is null || !profile.Clusters.Any(c => c.Id == command.ClusterId))
                 throw new TasteEditException(404, "TASTE_CLUSTER_NOT_FOUND", "Không tìm thấy cụm gu.");
-            if (command.Edit == TasteEdit.Delete)
+            if (command.Edit == TasteEdit.AddImages)
+            {
+                if (profile.Clusters.Single(c => c.Id == command.ClusterId).Locked)
+                    throw new TasteEditException(409, "TASTE_CLUSTER_LOCKED", "Cụm gu đã khóa.");
+                profile.BlendCluster(command.ClusterId, await ImageMeanAsync(command.UserId, command.PostIds!, ct), settings.Value.Alpha);
+            }
+            else if (command.Edit == TasteEdit.Delete)
             {
                 if (profile.Clusters.Count == 1)
                     throw new TasteEditException(409, "TASTE_LAST_CLUSTER", "Không thể xóa cụm gu cuối cùng.");
@@ -101,17 +108,7 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
             var source = command.Edit == TasteEdit.Images ? "image" : "keyword";
             if (command.Edit == TasteEdit.Images)
             {
-                var ids = command.PostIds!;
-                if ((await VisibleImagesAsync(command.UserId, ids, ct)).Count != ids.Length)
-                    throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Ảnh không tồn tại hoặc không khả dụng.");
-                var embeddings = await vectors.EmbeddingsAsync(ids, ct);
-                if (ids.Any(id => !embeddings.ContainsKey(id)))
-                    throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Ảnh chưa có embedding hợp lệ.");
-                var normalized = ids.Select(id => NormalizeEmbedding(embeddings[id])).ToArray();
-                var mean = Enumerable.Range(0, 512).Select(i => (float)normalized.Average(v => (double)v[i])).ToArray();
-                if (mean.All(x => x == 0))
-                    throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Các ảnh không tạo được hướng gu.");
-                centroid = NormalizeEmbedding(mean);
+                centroid = NormalizeEmbedding(await ImageMeanAsync(command.UserId, command.PostIds!, ct));
             }
             else
             {
@@ -135,6 +132,31 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
         return profile;
     }
 
+    public async Task<TasteMatchView> MatchAsync(Guid userId, Guid[]? postIds, CancellationToken ct)
+    {
+        Validate(new(userId, TasteEdit.Images, PostIds: postIds));
+        var vector = NormalizeEmbedding(await ImageMeanAsync(userId, postIds!, ct));
+        var profile = await profiles.ReadAsync(userId, ct);
+        var nearest = profile?.Clusters.Where(c => !c.Locked)
+            .Select(c => new { Cluster = c, Similarity = c.Centroid.Select((x, i) => (double)x * vector[i]).Sum() })
+            .MaxBy(c => c.Similarity);
+        return new(nearest?.Cluster.Id, nearest?.Cluster.Label, nearest?.Similarity, settings.Value.Tau);
+    }
+
+    private async Task<float[]> ImageMeanAsync(Guid userId, Guid[] ids, CancellationToken ct)
+    {
+        if ((await VisibleImagesAsync(userId, ids, ct)).Count != ids.Length)
+            throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Ảnh không tồn tại hoặc không khả dụng.");
+        var embeddings = await vectors.EmbeddingsAsync(ids, ct);
+        if (ids.Any(id => !embeddings.ContainsKey(id)))
+            throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Ảnh chưa có embedding hợp lệ.");
+        var normalized = ids.Select(id => NormalizeEmbedding(embeddings[id])).ToArray();
+        var mean = Enumerable.Range(0, 512).Select(i => (float)normalized.Average(v => (double)v[i])).ToArray();
+        if (mean.All(x => x == 0))
+            throw new TasteEditException(400, "INVALID_TASTE_INPUT", "Các ảnh không tạo được hướng gu.");
+        return mean;
+    }
+
     private static float[] NormalizeEmbedding(float[] vector)
     {
         try { return OnboardingKMeans.Normalize(vector); }
@@ -148,7 +170,8 @@ public sealed class TasteEditor(AppDbContext db, ITasteProfileRepository profile
             TasteEdit.Delete => command.ClusterId != Guid.Empty,
             TasteEdit.Patch => command.ClusterId != Guid.Empty &&
                 (command.Label is not null || command.Locked.HasValue) && (command.Label is null || command.Label.Length <= 40),
-            TasteEdit.Images => command.PostIds is { Length: >= 1 and <= 10 } ids &&
+            TasteEdit.AddImages when command.ClusterId == Guid.Empty => false,
+            TasteEdit.Images or TasteEdit.AddImages => command.PostIds is { Length: >= 1 and <= 10 } ids &&
                 !ids.Contains(Guid.Empty) && ids.Distinct().Count() == ids.Length,
             TasteEdit.Keyword => !string.IsNullOrWhiteSpace(command.Text) && command.Text.Length <= 4096,
             _ => false

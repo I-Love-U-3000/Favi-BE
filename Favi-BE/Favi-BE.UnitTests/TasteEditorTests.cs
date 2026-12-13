@@ -22,6 +22,31 @@ public sealed class TasteEditorTests
     private static float[] Axis(int i) { var v = new float[512]; v[i] = 1; return v; }
 
     [Fact]
+    public void BlendCluster_ProtectsDomainInvariantsAndVersion()
+    {
+        var profile = TasteProfile.CreateWithCluster(Guid.NewGuid(), "image", Axis(0), "original");
+        var cluster = Assert.Single(profile.Clusters);
+        profile.SetLocked(cluster.Id, true);
+        var version = profile.Version;
+        var timestamp = cluster.UpdatedAt;
+        Assert.Throws<InvalidOperationException>(() => profile.BlendCluster(cluster.Id, Axis(1), .4));
+        Assert.Equal(version, profile.Version);
+        Assert.Equal(timestamp, cluster.UpdatedAt);
+        Assert.Equal(Axis(0), cluster.Centroid);
+        profile.SetLocked(cluster.Id, false);
+        version = profile.Version;
+        Assert.Throws<ArgumentException>(() => profile.BlendCluster(cluster.Id, Axis(1), double.NaN));
+        Assert.Throws<ArgumentException>(() => profile.BlendCluster(cluster.Id, new float[512], .4));
+        Assert.Equal(version, profile.Version);
+        profile.BlendCluster(cluster.Id, Axis(1), .4);
+        Assert.Equal(version + 1, profile.Version);
+        Assert.Equal("original", cluster.Label);
+        Assert.Equal("image", cluster.Source);
+        Assert.Equal(1, cluster.Weight);
+        Assert.False(cluster.Locked);
+    }
+
+    [Fact]
     public async Task Endpoints_EditPersistReadRepresentatives_ProtectOwnershipAndCapacity()
     {
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
@@ -39,7 +64,7 @@ public sealed class TasteEditorTests
         using var http = new HttpClient(new VectorHttp(posts.Select(p => p.Id).ToArray())) { BaseAddress = new Uri("http://vector") };
         using var repositories = new ServiceCollection().AddSingleton(db).AddContentDiscoveryModule().BuildServiceProvider();
         var repository = repositories.GetRequiredService<ITasteProfileRepository>();
-        var editor = new TasteEditor(db, repository, new TasteCandidateSource(http), http);
+        var editor = new TasteEditor(db, repository, new TasteCandidateSource(http), http, Microsoft.Extensions.Options.Options.Create(new TasteLikeOptions { Alpha = .4, Tau = .7 }));
         var services = new ServiceCollection().AddSingleton<ITasteEditor>(editor);
         services.AddMediatR(c => c.RegisterServicesFromAssembly(typeof(TasteProfileQuery).Assembly));
         using var provider = services.BuildServiceProvider();
@@ -51,6 +76,18 @@ public sealed class TasteEditorTests
         Assert.Equal(400, (await controller.Images(new([]), default) as ObjectResult)!.StatusCode);
         Assert.Equal(400, (await controller.Keyword(new(" "), default) as ObjectResult)!.StatusCode);
         Assert.Equal(400, (await controller.Images(new([posts[0].Id]), default) as ObjectResult)!.StatusCode);
+        var emptyMatch = Assert.IsType<TasteMatchView>(Assert.IsType<OkObjectResult>(await controller.Match(new([posts[1].Id]), default)).Value);
+        Assert.Null(emptyMatch.ClusterId);
+        Assert.Null(emptyMatch.Label);
+        Assert.Null(emptyMatch.Similarity);
+        Assert.Equal(.7, emptyMatch.Threshold);
+        foreach (Guid[]? invalid in new Guid[]?[] { null, [], [Guid.Empty], [posts[1].Id, posts[1].Id], Enumerable.Range(0, 11).Select(_ => Guid.NewGuid()).ToArray() })
+        {
+            Assert.Equal(400, (await controller.Match(new(invalid), default) as ObjectResult)!.StatusCode);
+            Assert.Equal(400, (await controller.AddImages(Guid.NewGuid(), new(invalid), default) as ObjectResult)!.StatusCode);
+        }
+        Assert.Equal(400, (await controller.Match(new([posts[0].Id]), default) as ObjectResult)!.StatusCode);
+        Assert.Equal(404, (await controller.AddImages(Guid.NewGuid(), new([posts[1].Id]), default) as ObjectResult)!.StatusCode);
         Assert.Equal(200, (await controller.Images(new([posts[1].Id, posts[2].Id]), default) as ObjectResult)!.StatusCode);
         var profile = (await repository.ReadAsync(user.Id, default))!;
         var first = Assert.Single(profile.Clusters);
@@ -63,6 +100,10 @@ public sealed class TasteEditorTests
         Assert.Equal(200, (await controller.Patch(first.Id, new("Biển", true), default) as ObjectResult)!.StatusCode);
         profile = (await repository.ReadAsync(user.Id, default))!;
         Assert.Equal(2, profile.Version);
+        var lockedResult = Assert.IsType<ObjectResult>(await controller.AddImages(first.Id, new([posts[1].Id]), default));
+        Assert.Equal(409, lockedResult.StatusCode);
+        Assert.Contains("TASTE_CLUSTER_LOCKED", System.Text.Json.JsonSerializer.Serialize(lockedResult.Value));
+        Assert.Null(Assert.IsType<TasteMatchView>(Assert.IsType<OkObjectResult>(await controller.Match(new([posts[1].Id]), default)).Value).ClusterId);
         var locked = Assert.Single(profile.Clusters);
         var before = locked.Centroid;
         profile.ApplyLike(Axis(0));
@@ -72,6 +113,26 @@ public sealed class TasteEditorTests
         Assert.Equal(posts.Skip(1).Take(3).Select(p => p.Id), view.Clusters[0].Images.Select(p => p.PostId));
         for (var i = 0; i < 4; i++) Assert.Equal(200, (await controller.Keyword(new("sea"), default) as ObjectResult)!.StatusCode);
         var full = (await controller.Keyword(new("mountain"), default) as ObjectResult)!;
+        var match = Assert.IsType<TasteMatchView>(Assert.IsType<OkObjectResult>(await controller.Match(new([posts[1].Id]), default)).Value);
+        Assert.NotNull(match.ClusterId);
+        Assert.NotEqual(first.Id, match.ClusterId);
+        profile = (await repository.ReadAsync(user.Id, default))!;
+        var target = profile.Clusters.First(c => !c.Locked);
+        var beforeBlend = target.Centroid;
+        var weight = target.Weight;
+        var count = profile.Clusters.Count;
+        Assert.Equal(200, (await controller.AddImages(target.Id, new([posts[1].Id, posts[2].Id]), default) as ObjectResult)!.StatusCode);
+        var blended = (await repository.ReadAsync(user.Id, default))!.Clusters.Single(c => c.Id == target.Id);
+        var raw = beforeBlend.Select((x, i) => .6 * x + .4 * (i is 0 or 1 ? .5 : 0)).ToArray();
+        var norm = Math.Sqrt(raw.Sum(x => x * x));
+        for (var i = 0; i < 512; i++) Assert.InRange(Math.Abs(blended.Centroid[i] - raw[i] / norm), 0, 1e-6);
+        Assert.InRange(blended.Centroid.Sum(x => (double)x * x), .999999, 1.000001);
+        Assert.Equal(weight, blended.Weight);
+        Assert.Equal(target.Label, blended.Label);
+        Assert.False(blended.Locked);
+        Assert.Equal(count, (await repository.ReadAsync(user.Id, default))!.Clusters.Count);
+        var nearest = Assert.IsType<TasteMatchView>(Assert.IsType<OkObjectResult>(await controller.Match(new([posts[1].Id, posts[2].Id]), default)).Value);
+        Assert.Equal(target.Id, nearest.ClusterId);
         Assert.Equal(409, full.StatusCode);
         Assert.Contains("TASTE_PROFILE_FULL", System.Text.Json.JsonSerializer.Serialize(full.Value));
         Assert.Equal(409, (await controller.Images(new([posts[1].Id]), default) as ObjectResult)!.StatusCode);
@@ -125,6 +186,7 @@ public sealed class TasteEditorTests
 
     private sealed class FailingEditor : ITasteEditor
     {
+        public Task<TasteMatchView> MatchAsync(Guid userId, Guid[]? postIds, CancellationToken ct) => throw new HttpRequestException();
         public Task<TasteProfileView> ReadAsync(Guid userId, CancellationToken ct) => throw new HttpRequestException();
         public Task<TasteProfile> EditAsync(EditTasteCommand command, CancellationToken ct) => throw new DbUpdateConcurrencyException();
     }

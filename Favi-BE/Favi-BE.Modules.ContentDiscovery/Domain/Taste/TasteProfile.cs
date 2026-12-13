@@ -93,6 +93,18 @@ public sealed class TasteProfile : Entity
         Version++;
     }
 
+    public void BlendCluster(Guid id, float[] mean, double alpha)
+    {
+        var cluster = Find(id);
+        if (cluster.Locked) throw new InvalidOperationException("Taste cluster is locked.");
+        if (!double.IsFinite(alpha) || alpha is <= 0 or > 1)
+            throw new ArgumentException("Invalid EMA alpha.", nameof(alpha));
+        if (mean.Length != 512 || mean.Any(x => !float.IsFinite(x)) || mean.All(x => x == 0))
+            throw new ArgumentException("Invalid mean embedding.", nameof(mean));
+        cluster.Update(cluster.Blend(mean, alpha), cluster.Weight);
+        Version++;
+    }
+
     public void Remove(Guid id)
     {
         var cluster = Find(id);

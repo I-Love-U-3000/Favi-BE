@@ -36,6 +36,14 @@ public sealed class TasteProfileController(IMediator mediator) : ControllerBase
     public Task<IActionResult> Images(ImagesRequest request, CancellationToken ct)
         => Edit(new(User.GetUserId(), TasteEdit.Images, PostIds: request.PostIds), ct);
 
+    [HttpPost("clusters/{id}/images")]
+    public Task<IActionResult> AddImages(Guid id, ImagesRequest request, CancellationToken ct)
+        => Edit(new(User.GetUserId(), TasteEdit.AddImages, id, PostIds: request.PostIds), ct);
+
+    [HttpPost("clusters/match")]
+    public Task<IActionResult> Match(ImagesRequest request, CancellationToken ct)
+        => Execute(async () => await mediator.Send(new TasteMatchQuery(User.GetUserId(), request.PostIds), ct), ct);
+
     [HttpPost("clusters/from-keyword")]
     public Task<IActionResult> Keyword(KeywordRequest request, CancellationToken ct)
         => Edit(new(User.GetUserId(), TasteEdit.Keyword, Text: request.Text), ct);

@@ -138,6 +138,8 @@ type KeywordClusterRequest = { text: string }; // không rỗng sau trim
 | DELETE /api/taste/clusters/{id} | Không | 200 TasteProfileDto sau xóa; cụm cuối: 409 |
 | PATCH /api/taste/clusters/{id} | PatchClusterRequest | 200 TasteProfileDto |
 | POST /api/taste/clusters/from-images | ImagesClusterRequest | 200 TasteProfileDto, source=image |
+| POST /api/taste/clusters/{id}/images | ImagesClusterRequest | 200 TasteProfileDto, giữ số cụm và metadata |
+| POST /api/taste/clusters/match | ImagesClusterRequest | 200 {clusterId, label, similarity, threshold} |
 | POST /api/taste/clusters/from-keyword | KeywordClusterRequest | 200 TasteProfileDto, source=keyword |
 
 Tạo cụm từ ảnh lấy embedding batch, centroid trung bình chuẩn hóa; keyword dùng
@@ -150,6 +152,46 @@ Lỗi idempotency theo document/03. C15 cho phép khởi tạo profile bằng �
 text không trắng, tối đa 4096 ký tự trước trim, theo giới hạn vector service C10.
 
 ## API sửa gu C15
+
+### Bổ sung ảnh và tìm cụm gần nhất C19
+
+Hai endpoint mới dùng cùng validation/quyền xem và một batch embedding như from-images:
+1–10 postIds khác Guid.Empty, không trùng; ảnh không khả dụng/thiếu embedding hoặc
+trung bình bằng zero trả 400 INVALID_TASTE_INPUT. Không trả centroid.
+
+`POST clusters/{id}/images` gửi EditTasteCommand(AddImages), tracking và transaction
+hiện có; cụm không thuộc user trả 404 TASTE_CLUSTER_NOT_FOUND, cụm khóa trả 409
+TASTE_CLUSTER_LOCKED trước khi gọi vector. Aggregate `BlendCluster` bảo vệ khóa,
+giữ label/source/weight/locked và số cụm, tăng Version một lần, cập nhật UpdatedAt.
+Với e_i = normalize(v_i), m = mean(e_i), công thức là
+`c' = normalize((1−α)c + αm)`; không chuẩn hóa m trước khi blend.
+α lấy từ cùng IOptions<TasteLikeOptions> (TasteFeed:Alpha) mà consumer Like sử dụng.
+Trường hợp hai hướng triệt tiêu chính xác giữ centroid c theo invariant Blend hiện có.
+
+`POST clusters/match` gửi TasteMatchQuery, dùng repository ReadAsync AsNoTracking,
+không backfill label hoặc ghi profile. Chọn cosine lớn nhất giữa normalize(m) và
+centroid của các cụm không khóa; hòa giữ thứ tự profile. Trả clusterId/label/similarity
+của cụm thắng kể cả khi similarity dưới threshold; FE quyết định gợi ý theo threshold.
+Chưa có profile hoặc mọi cụm khóa: cả ba trường null. threshold luôn lấy từ
+TasteFeed:Tau qua cùng TasteLikeOptions của consumer Like.
+
+Cả hai route POST giữ chính sách Idempotency-Key hiện có của middleware, kể cả
+match chỉ đọc; client dùng key mới cho mỗi lần match để tránh replay kết quả cũ.
+Không thêm bypass, không thay consumer, ranking/retrieval, schema hoặc migration.
+TasteEditorTests kiểm lỗi input/quyền, 404, locked 409, match rỗng/toàn khóa/bỏ qua
+cụm khóa/gần nhất, blend nhiều ảnh đúng trung bình và α cấu hình, L2 và metadata.
+
+Kiểm chứng C19 ngày 13/12/2026:
+- `dotnet test Favi-BE/Favi-BE.sln --no-restore --verbosity quiet`: 75 unit + 67
+  architecture pass, không fail/skip, giữ toàn bộ test cũ.
+- Đặt DOCKER_CONFIG=.docker-local, dùng binary docker-compose.exe của Rancher Desktop
+  với `-f docker-compose.yml -f .docker-local/flag-compose.yml up -d --build favi-api-1 favi-api-2`:
+  build/up thành công, cả hai replica healthy; `docker exec favi-api-1 printenv TasteFeed__Enabled`
+  và replica 2 đều trả true.
+- `powershell -NoProfile -File Favi-BE/Favi-BE.UnitTests/SmokeTasteAddImages.ps1`:
+  đăng ký user local, onboarding thật sáu ảnh, POST match qua localhost:5000 trả 200
+  có clusterId và threshold=0.55; thêm ảnh trả 200, số cụm 3→3; khóa rồi thêm trả
+  409 TASTE_CLUSTER_LOCKED. Script không in JWT/password và giữ stack chạy.
 
 `TasteProfileController` chỉ gửi `TasteProfileQuery` / `EditTasteCommand` qua MediatR.
 `ITasteEditor` là port trong ContentDiscovery; `TasteEditor` là adapter host dùng
