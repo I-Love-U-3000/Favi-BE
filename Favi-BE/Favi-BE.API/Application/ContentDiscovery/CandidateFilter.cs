@@ -25,6 +25,6 @@ public sealed class CandidateFilter(AppDbContext db)
     {
         var distinct = ids.Distinct().ToArray();
         return Eligible(userId).Where(p => distinct.Contains(p.Id))
-            .Select(p => new FeedCandidate(p.Id, p.CreatedAt, new float[0], false, false, 0)).ToListAsync(ct);
+            .Select(p => new FeedCandidate(p.Id, p.CreatedAt, new float[0], false, false, 0, null)).ToListAsync(ct);
     }
 }

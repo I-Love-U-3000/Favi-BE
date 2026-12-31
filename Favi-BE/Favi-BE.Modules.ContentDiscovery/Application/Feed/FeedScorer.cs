@@ -17,10 +17,15 @@ public sealed class TasteFeedOptions
     public int MinSlotsPerCluster { get; set; } = 1;
     public double RecentHours { get; set; } = 48;
     public int LowImpressions { get; set; } = 50;
+    public bool EnableFriendAffinity { get; set; } = true;
+    public bool EnableFriendActivityCandidates { get; set; } = true;
+    public int FriendActivityCandidates { get; set; } = 50;
+    public int FriendWindowDays { get; set; } = 30;
+    public int FriendActivityHours { get; set; } = 72;
 }
 
 public sealed record FeedCandidate(Guid Id, DateTime CreatedAt, float[] Embedding,
-    bool Social = false, bool Exploration = false, long Impressions = 0);
+    bool Social = false, bool Exploration = false, long Impressions = 0, double? SocialScore = null);
 public sealed record ScoredCandidate(FeedCandidate Candidate, double Score, TasteCluster? Cluster);
 public sealed record FeedReason(string Code, string Text, Guid? ClusterId = null, string? ClusterLabel = null);
 
@@ -42,8 +47,9 @@ public sealed class FeedScorer
                 ? Math.Clamp(nearest.Cos / maxima[nearest.Cluster.Id], 0, 1) : 0;
             var recency = Math.Exp(-Math.Max(0, (now - p.CreatedAt).TotalHours) / options.RecentHours);
             var ucb = Math.Sqrt(Math.Log(Math.Max(1, totalImpressions)) / (Math.Max(0, p.Impressions) + 1.0));
+            var social = p.SocialScore.HasValue ? Math.Clamp(p.SocialScore.Value, 0, 1) : (p.Social ? 1.0 : 0.0);
             return new ScoredCandidate(p, options.TasteWeight * taste + options.RecencyWeight * recency
-                + options.SocialWeight * (p.Social ? 1 : 0) + options.UcbCoefficient * ucb, nearest.Cluster);
+                + options.SocialWeight * social + options.UcbCoefficient * ucb, nearest.Cluster);
         }).OrderByDescending(p => p.Score).ThenBy(p => p.Candidate.Id).ToList();
     }
 

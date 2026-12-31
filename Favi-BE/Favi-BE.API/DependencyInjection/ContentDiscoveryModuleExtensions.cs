@@ -12,7 +12,7 @@ public static class ContentDiscoveryModuleDiExtensions
     {
         services.AddScoped<IContentDiscoveryQueryReader, ContentDiscoveryQueryReaderAdapter>();
         services.AddScoped<IColdStartQueryReader, ColdStartQueryReader>();
-        services.AddScoped<IGraphCandidateSource, NoGraphCandidateSource>();
+        services.AddScoped<IGraphCandidateSource, PostgresGraphCandidateSource>();
         services.AddScoped<ITasteProfileRepository, TasteProfileRepository>();
         services.AddScoped<Favi_BE.BuildingBlocks.Application.Inbox.IInboxConsumer, PostLikeTasteConsumer>();
         services.AddOptions<TasteLikeOptions>().BindConfiguration("TasteFeed")

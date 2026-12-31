@@ -29,14 +29,16 @@ public sealed class TasteFeedPipeline(ITasteProfileRepository profiles, TasteCan
         }
         // Shared AppDbContext is scoped: database operations are deliberately sequential.
         var tasteIds = await taste.GetAsync(profile.Clusters.ToList(), options.TasteCandidates, ct);
-        var socialIds = (await social.GetAsync(userId, options.SocialCandidates, ct)).ToHashSet();
+        var socialScores = await social.GetWithScoresAsync(userId, options, ct);
         var exploreIds = (await exploration.GetAsync(userId, options, ct)).ToHashSet();
-        var candidates = await filter.ApplyAsync(userId, tasteIds.Concat(socialIds).Concat(exploreIds), ct);
+        var candidates = await filter.ApplyAsync(userId, tasteIds.Concat(socialScores.Keys).Concat(exploreIds), ct);
         var ids = candidates.Select(p => p.Id).ToArray();
         var embeddings = await taste.EmbeddingsAsync(ids, ct);
         var counts = await impressions.ReadAsync(ids, ct);
         var ready = candidates.Select(p => p with { Embedding = embeddings.GetValueOrDefault(p.Id) ?? [],
-            Social = socialIds.Contains(p.Id), Exploration = exploreIds.Contains(p.Id), Impressions = counts.Counts[p.Id] }).ToList();
+            Social = socialScores.ContainsKey(p.Id),
+            SocialScore = socialScores.TryGetValue(p.Id, out var sScore) ? sScore : null,
+            Exploration = exploreIds.Contains(p.Id), Impressions = counts.Counts[p.Id] }).ToList();
         var timer = Stopwatch.StartNew();
         var scored = new FeedScorer().Score(ready, profile.Clusters.ToList(), counts.Total, DateTime.UtcNow, options);
         var ranked = new MmrReranker().Rank(scored, options.Lambda, size, options.ExplorationSlots, options.MinSlotsPerCluster);
