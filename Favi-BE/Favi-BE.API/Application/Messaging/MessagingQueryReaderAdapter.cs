@@ -88,9 +88,10 @@ internal sealed class MessagingQueryReaderAdapter : IMessagingQueryReader
             result.Add(await MapMessageAsync(msg));
 
         // Mark last-read as side effect for parity with legacy
+        // Messages are returned in ascending order (oldest first, newest last)
         if (messages.Any())
         {
-            participant.LastReadMessageId = messages.First().Id;
+            participant.LastReadMessageId = messages.Last().Id;
             _uow.UserConversations.Update(participant);
             await _uow.CompleteAsync();
         }
