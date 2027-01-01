@@ -116,11 +116,11 @@ internal sealed class MessagingCommandRepositoryAdapter : IMessagingCommandRepos
         {
             var lastRead = await _uow.Messages.GetByIdAsync(uc.LastReadMessageId.Value);
             if (lastRead is not null)
-                unread = await _uow.Messages.GetUnreadCountAsync(conversationId, lastRead.CreatedAt);
+                unread = await _uow.Messages.GetUnreadCountAsync(conversationId, lastRead.CreatedAt, requestingProfileId);
         }
         else
         {
-            var all = await _uow.Messages.FindAsync(m => m.ConversationId == conversationId);
+            var all = await _uow.Messages.FindAsync(m => m.ConversationId == conversationId && m.SenderId != requestingProfileId);
             unread = all.Count();
         }
 

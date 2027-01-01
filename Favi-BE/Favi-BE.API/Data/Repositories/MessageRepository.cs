@@ -1,4 +1,4 @@
-﻿using Favi_BE.API.Interfaces.Repositories;
+using Favi_BE.API.Interfaces.Repositories;
 using Favi_BE.API.Models.Entities;
 using Favi_BE.API.Models.Entities.JoinTables;
 using Favi_BE.Data;
@@ -42,10 +42,10 @@ namespace Favi_BE.API.Data.Repositories
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<int> GetUnreadCountAsync(Guid conversationId, DateTime afterTime)
+        public async Task<int> GetUnreadCountAsync(Guid conversationId, DateTime afterTime, Guid excludeSenderId)
         {
             return await _dbSet
-                .Where(m => m.ConversationId == conversationId && m.CreatedAt > afterTime)
+                .Where(m => m.ConversationId == conversationId && m.SenderId != excludeSenderId && m.CreatedAt > afterTime)
                 .CountAsync();
         }
 

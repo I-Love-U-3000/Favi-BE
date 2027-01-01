@@ -54,11 +54,11 @@ internal sealed class MessagingQueryReaderAdapter : IMessagingQueryReader
             {
                 var lastRead = await _uow.Messages.GetByIdAsync(uc.LastReadMessageId.Value);
                 if (lastRead is not null)
-                    unread = await _uow.Messages.GetUnreadCountAsync(full.Id, lastRead.CreatedAt);
+                    unread = await _uow.Messages.GetUnreadCountAsync(full.Id, lastRead.CreatedAt, profileId);
             }
             else
             {
-                var all = await _uow.Messages.FindAsync(m => m.ConversationId == full.Id);
+                var all = await _uow.Messages.FindAsync(m => m.ConversationId == full.Id && m.SenderId != profileId);
                 unread = all.Count();
             }
 
@@ -111,11 +111,11 @@ internal sealed class MessagingQueryReaderAdapter : IMessagingQueryReader
             {
                 var lastRead = await _uow.Messages.GetByIdAsync(uc.LastReadMessageId.Value);
                 if (lastRead is not null)
-                    total += await _uow.Messages.GetUnreadCountAsync(conv.Id, lastRead.CreatedAt);
+                    total += await _uow.Messages.GetUnreadCountAsync(conv.Id, lastRead.CreatedAt, profileId);
             }
             else
             {
-                var all = await _uow.Messages.FindAsync(m => m.ConversationId == conv.Id);
+                var all = await _uow.Messages.FindAsync(m => m.ConversationId == conv.Id && m.SenderId != profileId);
                 total += all.Count();
             }
         }

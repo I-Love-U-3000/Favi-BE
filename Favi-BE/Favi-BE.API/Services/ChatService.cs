@@ -376,12 +376,12 @@ namespace Favi_BE.API.Services
                     lastReadTime = lastReadMessage?.CreatedAt ?? DateTime.MinValue;
                 }
 
-                unreadCount = await _messages.GetUnreadCountAsync(conversation.Id, lastReadTime);
+                unreadCount = await _messages.GetUnreadCountAsync(conversation.Id, lastReadTime, currentProfileId);
             }
             else
             {
-                // If no last read message, count all messages as unread
-                var allMessages = await _messages.FindAsync(m => m.ConversationId == conversation.Id);
+                // If no last read message, count all messages from others as unread
+                var allMessages = await _messages.FindAsync(m => m.ConversationId == conversation.Id && m.SenderId != currentProfileId);
                 unreadCount = allMessages.Count();
             }
 
