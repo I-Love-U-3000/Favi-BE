@@ -7,6 +7,7 @@ namespace Favi_BE.Interfaces.Repositories
         Task<Repost?> GetRepostAsync(Guid profileId, Guid originalPostId);
         Task<IEnumerable<Repost>> GetRepostsByProfileAsync(Guid profileId, int skip, int take);
         Task<int> GetRepostCountAsync(Guid postId);
+        Task<Dictionary<Guid, int>> GetRepostCountsAsync(IEnumerable<Guid> postIds, CancellationToken ct = default);
         Task<bool> HasRepostedAsync(Guid profileId, Guid postId);
         Task<IEnumerable<Repost>> GetFeedRepostsAsync(Guid profileId, int skip, int take);
         Task<Repost?> GetRepostByIdAsync(Guid repostId);

@@ -39,6 +39,19 @@ namespace Favi_BE.Data.Repositories
                 .CountAsync(r => r.OriginalPostId == postId);
         }
 
+        public async Task<Dictionary<Guid, int>> GetRepostCountsAsync(IEnumerable<Guid> postIds, CancellationToken ct = default)
+        {
+            var ids = postIds.Distinct().ToList();
+            if (ids.Count == 0)
+                return new Dictionary<Guid, int>();
+
+            return await _dbSet
+                .Where(r => ids.Contains(r.OriginalPostId))
+                .GroupBy(r => r.OriginalPostId)
+                .Select(g => new { PostId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.PostId, x => x.Count, ct);
+        }
+
         public async Task<bool> HasRepostedAsync(Guid profileId, Guid postId)
         {
             return await _dbSet

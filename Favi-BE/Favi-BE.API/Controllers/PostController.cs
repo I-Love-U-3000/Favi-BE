@@ -726,7 +726,7 @@ namespace Favi_BE.Controllers
                 post.Version,
                 post.AuthorUsername,
                 post.AuthorDisplayName,
-                post.AuthorAvatarUrl, post.Reason);
+                post.AuthorAvatarUrl, post.Reason, post.RepostsCount);
         }
 
         private static RepostResponse MapToRepostResponse(

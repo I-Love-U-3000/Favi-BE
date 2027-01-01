@@ -66,7 +66,8 @@ namespace Favi_BE.Models.Dtos
         string? AuthorDisplayName = null,
         string? AuthorAvatarUrl = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        Favi_BE.Modules.ContentDiscovery.Application.Feed.FeedReason? Reason = null
+        Favi_BE.Modules.ContentDiscovery.Application.Feed.FeedReason? Reason = null,
+        int RepostsCount = 0
     );
 
     public record PostMediaResponse(

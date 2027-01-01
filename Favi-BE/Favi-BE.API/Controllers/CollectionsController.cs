@@ -323,7 +323,9 @@ namespace Favi_BE.Controllers
                 post.Version,
                 post.AuthorUsername,
                 post.AuthorDisplayName,
-                post.AuthorAvatarUrl);
+                post.AuthorAvatarUrl,
+                null,
+                post.RepostsCount);
         }
     }
 }

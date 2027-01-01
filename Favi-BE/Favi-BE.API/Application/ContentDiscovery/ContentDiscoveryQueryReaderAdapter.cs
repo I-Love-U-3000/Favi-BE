@@ -34,7 +34,8 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         if (post is null || post.DeletedDayExpiredAt is not null) return null;
         if (!await _privacy.CanViewPostAsync(post, viewerId)) return null;
         var commentsCount = await _uow.Comments.CountAsync(c => c.PostId == postId);
-        return MapPostWithCount(post, commentsCount);
+        var repostsCount = await _uow.Reposts.GetRepostCountAsync(postId);
+        return MapPostWithCount(post, commentsCount, repostsCount);
     }
 
     public async Task<IReadOnlyList<PostReadModel>> GetPostsByIdsAsync(
@@ -44,16 +45,16 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         if (idList.Count == 0) return [];
 
         var posts = await _uow.Posts.GetPostsByIdsAsync(idList, ct);
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (p.DeletedDayExpiredAt is not null) continue;
             if (await _privacy.CanViewPostAsync(p, viewerId))
             {
-                result.Add(MapPost(p));
+                visible.Add(p);
             }
         }
-        return result;
+        return await MapPostsWithRepostCountsAsync(visible, ct);
     }
 
     public async Task<bool> ProfileExistsAsync(Guid profileId, CancellationToken ct = default)
@@ -72,14 +73,14 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetProfilePostsPagedAsync(profileId, skip, pageSize, viewerId);
 
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, viewerId))
-                result.Add(MapPost(p));
+                visible.Add(p);
         }
 
-        return (result, total);
+        return (await MapPostsWithRepostCountsAsync(visible, ct), total);
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetNewsFeedAsync(
@@ -210,10 +211,11 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         // Stage 2: Batch hydrate only the selected page posts
         var hydratedPosts = await _uow.Posts.GetPostsByIdsAsync(pageCandidateIds, ct);
         var postMap = hydratedPosts.ToDictionary(p => p.Id);
-        var pagePosts = pageCandidateIds
+        var orderedPosts = pageCandidateIds
             .Where(id => postMap.ContainsKey(id))
-            .Select(id => MapPost(postMap[id]))
+            .Select(id => postMap[id])
             .ToList();
+        var pagePosts = await MapPostsWithRepostCountsAsync(orderedPosts, ct);
 
         return (pagePosts, total);
     }
@@ -277,10 +279,11 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         // Stage 2: Batch hydrate only the selected page posts
         var hydratedPosts = await _uow.Posts.GetPostsByIdsAsync(pageCandidateIds, ct);
         var postMap = hydratedPosts.ToDictionary(p => p.Id);
-        var pagePosts = pageCandidateIds
+        var orderedPosts = pageCandidateIds
             .Where(id => postMap.ContainsKey(id))
-            .Select(id => MapPost(postMap[id]))
+            .Select(id => postMap[id])
             .ToList();
+        var pagePosts = await MapPostsWithRepostCountsAsync(orderedPosts, ct);
 
         return (pagePosts, total);
     }
@@ -290,13 +293,13 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     {
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetExploreFeedPagedAsync(userId, skip, pageSize);
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, userId))
-                result.Add(MapPost(p));
+                visible.Add(p);
         }
-        return (result, total);
+        return (await MapPostsWithRepostCountsAsync(visible, ct), total);
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetLatestFeedAsync(
@@ -304,13 +307,13 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     {
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetLatestPostsPagedAsync(skip, pageSize);
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, null))
-                result.Add(MapPost(p));
+                visible.Add(p);
         }
-        return (result, total);
+        return (await MapPostsWithRepostCountsAsync(visible, ct), total);
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetArchivedPostsAsync(
@@ -318,7 +321,7 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     {
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetArchivedByProfilePagedAsync(userId, skip, pageSize);
-        return (posts.Select(MapPost).ToList(), total);
+        return (await MapPostsWithRepostCountsAsync(posts.ToList(), ct), total);
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> GetRecycleBinAsync(
@@ -326,7 +329,7 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     {
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetRecycleBinByProfilePagedAsync(userId, skip, pageSize);
-        return (posts.Select(MapPost).ToList(), total);
+        return (await MapPostsWithRepostCountsAsync(posts.ToList(), ct), total);
     }
 
     public async Task<(IReadOnlyList<PostReadModel> Items, int TotalCount)> SearchPostsAsync(
@@ -334,12 +337,13 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
     {
         var skip = (page - 1) * pageSize;
         var posts = await _uow.Posts.SearchPostsByCaptionAsync(query, skip, pageSize);
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, userId))
-                result.Add(MapPost(p));
+                visible.Add(p);
         }
+        var result = await MapPostsWithRepostCountsAsync(visible, ct);
         return (result, result.Count);
     }
 
@@ -411,10 +415,15 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
 
         var feedItems = new List<FeedItemReadModel>();
 
+        var visiblePosts = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, userId))
-                feedItems.Add(new FeedItemReadModel(FeedItemKind.Post, MapPost(p), null, p.CreatedAt));
+                visiblePosts.Add(p);
+        }
+        foreach (var pm in await MapPostsWithRepostCountsAsync(visiblePosts, ct))
+        {
+            feedItems.Add(new FeedItemReadModel(FeedItemKind.Post, pm, null, pm.CreatedAt));
         }
 
         foreach (var r in reposts)
@@ -496,13 +505,13 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
 
         var skip = (page - 1) * pageSize;
         var (posts, total) = await _uow.Posts.GetPostsByCollectionPagedAsync(collectionId, skip, pageSize);
-        var result = new List<PostReadModel>();
+        var visible = new List<Post>();
         foreach (var p in posts)
         {
             if (await _privacy.CanViewPostAsync(p, viewerId))
-                result.Add(MapPost(p));
+                visible.Add(p);
         }
-        return (result, total);
+        return (await MapPostsWithRepostCountsAsync(visible, ct), total);
     }
 
     public async Task<(IReadOnlyList<CollectionReadModel> Items, int TotalCount)> GetTrendingCollectionsAsync(
@@ -552,9 +561,17 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
 
     // ── Mappers ──────────────────────────────────────────────────────────
 
-    private static PostReadModel MapPost(Post post) => MapPostWithCount(post, post.Comments?.Count ?? 0);
+    private async Task<IReadOnlyList<PostReadModel>> MapPostsWithRepostCountsAsync(
+        IReadOnlyList<Post> posts, CancellationToken ct)
+    {
+        if (posts.Count == 0) return [];
+        var repostCounts = await _uow.Reposts.GetRepostCountsAsync(posts.Select(p => p.Id), ct);
+        return posts
+            .Select(p => MapPostWithCount(p, p.Comments?.Count ?? 0, repostCounts.GetValueOrDefault(p.Id)))
+            .ToList();
+    }
 
-    private static PostReadModel MapPostWithCount(Post post, int commentsCount) => new(
+    private static PostReadModel MapPostWithCount(Post post, int commentsCount, int repostsCount = 0) => new(
         post.Id,
         post.ProfileId,
         post.Caption,
@@ -581,7 +598,8 @@ internal sealed class ContentDiscoveryQueryReaderAdapter : IContentDiscoveryQuer
         post.Version,
         post.Profile?.Username,
         post.Profile?.DisplayName,
-        post.Profile?.AvatarUrl);
+        post.Profile?.AvatarUrl,
+        repostsCount);
 
     private static RepostReadModel MapRepost(Repost repost, int repostCount, bool isRepostedByCurrentUser) => new(
         repost.Id,

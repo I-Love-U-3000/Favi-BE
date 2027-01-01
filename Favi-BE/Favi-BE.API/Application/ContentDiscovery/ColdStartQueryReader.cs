@@ -110,7 +110,7 @@ internal sealed class ColdStartQueryReader(
                 p.LocationName == null ? null : new PostLocationReadModel(
                     p.LocationName, p.LocationFullAddress, p.LocationLatitude, p.LocationLongitude),
                 p.IsNSFW, p.Comments.Count, p.Version,
-                p.Profile.Username, p.Profile.DisplayName, p.Profile.AvatarUrl))
+                p.Profile.Username, p.Profile.DisplayName, p.Profile.AvatarUrl, p.Reposts.Count))
             .ToListAsync(ct);
     }
 }
