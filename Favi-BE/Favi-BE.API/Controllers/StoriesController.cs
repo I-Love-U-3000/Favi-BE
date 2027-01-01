@@ -93,6 +93,7 @@ namespace Favi_BE.Controllers
                     g.Select(MapToResponse).ToList()
                 ))
                 .OrderByDescending(g => g.Stories.First().CreatedAt)
+                .ThenBy(g => g.ProfileId)
                 .ToList();
 
             var paginated = grouped.Skip((actualPage - 1) * actualSize).Take(actualSize).ToList();

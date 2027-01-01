@@ -97,7 +97,13 @@ public static class InfrastructureExtensions
         services.AddHostedService<InboxProcessor>();
         services.AddHostedService<PostAIProcessingWorker>();
 
-        services.AddSignalR();
+        var signalRRedisConnectionString = configuration["Redis:ConnectionString"] ?? "redis:6379";
+        services.AddSignalR()
+            .AddStackExchangeRedis(signalRRedisConnectionString, options =>
+            {
+                options.Configuration.ChannelPrefix = RedisChannel.Literal("favi:signalr");
+                options.Configuration.AbortOnConnectFail = false;
+            });
 
         services.Configure<VectorIndexOptions>(configuration.GetSection("VectorIndex"));
         services.AddHttpClient<IVectorIndexService, VectorIndexService>(client =>
